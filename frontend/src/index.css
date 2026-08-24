@@ -1,0 +1,107 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700;800;900&display=swap');
+
+/* ── iOS Global Resets ─────────────────────────────────────────────────────── */
+*, *::before, *::after { 
+  box-sizing: border-box; 
+  font-family: "Poppins", -apple-system, BlinkMacSystemFont, sans-serif !important;
+}
+
+body {
+  margin: 0;
+  font-family: "Poppins", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",
+               "Helvetica Neue", Arial, sans-serif;
+  background-color: #F2F2F7;
+  color: #000;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overscroll-behavior: none;
+}
+
+/* ── Safe Area Utilities ───────────────────────────────────────────────────── */
+.safe-top    { padding-top:    env(safe-area-inset-top,    0px); }
+.safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
+.safe-left   { padding-left:   env(safe-area-inset-left,  0px); }
+.safe-right  { padding-right:  env(safe-area-inset-right, 0px); }
+
+/* ── Glass Card ────────────────────────────────────────────────────────────── */
+.glass-card {
+  background:   rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(20px) saturate(1.8);
+  -webkit-backdrop-filter: blur(20px) saturate(1.8);
+  border:       1px solid rgba(255, 255, 255, 0.45);
+  border-radius: 1.5rem;
+  box-shadow:   0 4px 16px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.05);
+}
+
+/* ── Glass Nav / Tab Bar ───────────────────────────────────────────────────── */
+.glass-nav {
+  background:   rgba(249, 249, 249, 0.85);
+  backdrop-filter: blur(30px) saturate(2);
+  -webkit-backdrop-filter: blur(30px) saturate(2);
+  border-top:   1px solid rgba(0,0,0,0.08);
+}
+
+/* ── iOS Button ────────────────────────────────────────────────────────────── */
+.ios-btn {
+  display:        inline-flex;
+  align-items:    center;
+  justify-content: center;
+  gap:            0.4rem;
+  padding:        0.65rem 1.4rem;
+  border-radius:  100px;
+  font-size:      0.9375rem;
+  font-weight:    600;
+  border:         none;
+  cursor:         pointer;
+  transition:     opacity 0.15s, transform 0.15s;
+  -webkit-tap-highlight-color: transparent;
+}
+.ios-btn:active { opacity: 0.75; transform: scale(0.97); }
+.ios-btn-primary   { background: #007AFF; color: #fff; }
+.ios-btn-secondary { background: rgba(0,122,255,0.12); color: #007AFF; }
+.ios-btn-danger    { background: rgba(255,59,48,0.12); color: #FF3B30; }
+
+/* ── iOS Input ─────────────────────────────────────────────────────────────── */
+.ios-input {
+  width: 100%;
+  padding: 0.75rem 1rem;
+  border-radius: 0.875rem;
+  border: 1.5px solid #E5E5EA;
+  background: #fff;
+  font-size: 1rem;
+  font-family: inherit;
+  outline: none;
+  transition: border-color 0.2s;
+}
+.ios-input:focus { border-color: #007AFF; }
+
+/* ── iOS Select ────────────────────────────────────────────────────────────── */
+.ios-select {
+  appearance: none;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%238E8E93' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat right 1rem center;
+  padding-right: 2.5rem;
+}
+
+/* ── Status Badge ──────────────────────────────────────────────────────────── */
+.badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.65rem;
+  border-radius: 100px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+.badge-green  { background: rgba(52,199,89,0.15);  color: #28a745; }
+.badge-blue   { background: rgba(0,122,255,0.12);  color: #007AFF; }
+.badge-orange { background: rgba(255,149,0,0.15);  color: #FF9500; }
+.badge-red    { background: rgba(255,59,48,0.12);  color: #FF3B30; }
+.badge-gray   { background: rgba(142,142,147,0.15); color: #636366; }
+.badge-purple { background: rgba(175,82,222,0.12); color: #AF52DE; }
+
+/* ── Scrollbar (Desktop) ───────────────────────────────────────────────────── */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #C7C7CC; border-radius: 3px; }

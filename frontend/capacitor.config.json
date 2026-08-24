@@ -1,0 +1,10 @@
+{
+  "appId": "dz.aainvent.app",
+  "appName": "AIR ALGERIE INVENTORY",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#F2F2F7",
+    "allowMixedContent": true
+  }
+}
