@@ -34,7 +34,6 @@ export function TeamApp() {
   useEffect(() => {
     const user = localStorage.getItem('team_username');
     if (user) setUsername(user);
-    loadStats();
     // Close menu when clicking outside
     const handleClickOutside = (event) => {
       if (menuRef.current && !menuRef.current.contains(event.target)) {
@@ -44,6 +43,12 @@ export function TeamApp() {
     document.addEventListener("mousedown", handleClickOutside);
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
+
+  useEffect(() => {
+    if (currentView === 'dashboard') {
+      loadStats();
+    }
+  }, [currentView]);
 
   const handleLogout = () => {
     localStorage.removeItem('access_token');

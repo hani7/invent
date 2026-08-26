@@ -138,8 +138,12 @@ class StockItemViewSet(viewsets.ModelViewSet):
             item.last_counted_at = timezone.now()
             if position:
                 item.location = position
-            if condition and condition in [c[0] for c in item.CONDITION_CHOICES if hasattr(item, 'CONDITION_CHOICES')]:
+            if condition:
                 item.condition = condition
+            
+            measure_unit = request.data.get('measure_unit', '').strip()
+            if measure_unit:
+                item.measure_unit = measure_unit
             
             sn = request.data.get('serial_number', '').strip()
             if sn:
@@ -155,8 +159,12 @@ class StockItemViewSet(viewsets.ModelViewSet):
             # Optionally update location/condition/sn from mobile input
             if position:
                 item.location = position
-            if condition and condition in [c[0] for c in item.CONDITION_CHOICES if hasattr(item, 'CONDITION_CHOICES')]:
+            if condition:
                 item.condition = condition
+                
+            measure_unit = request.data.get('measure_unit', '').strip()
+            if measure_unit:
+                item.measure_unit = measure_unit
             
             sn = request.data.get('serial_number', '').strip()
             if sn:
@@ -192,6 +200,12 @@ class StockItemViewSet(viewsets.ModelViewSet):
             'store': item.store,
             'location': item.location,
         })
+
+    @action(detail=False, methods=['get'])
+    def choices(self, request):
+        """Return available choices for various fields (e.g., units of measure)"""
+        units = [{'value': k, 'label': v} for k, v in StockItem.MEASURE_UNITS.choices]
+        return Response({'units': units})
 
     @action(detail=False, methods=['get'], url_path='dashboard')
     def dashboard(self, request):

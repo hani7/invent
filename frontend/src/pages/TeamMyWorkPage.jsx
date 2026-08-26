@@ -53,7 +53,7 @@ export function TeamMyWorkPage({ onScanSuccess }) {
   );
 
   /* ── Native scan handler ─────────────────────────────── */
-  const handleOpenScanner = async () => {
+  const handleOpenScanner = async (targetStore = selectedTargetStore) => {
     if (Capacitor.isNativePlatform()) {
       const { BarcodeScanner } = require('@capacitor-mlkit/barcode-scanning');
       const { camera } = await BarcodeScanner.requestPermissions();
@@ -132,7 +132,7 @@ export function TeamMyWorkPage({ onScanSuccess }) {
         const arr = Array.from(accumulated);
         if (arr.length > 0) {
           // Pass the selected store explicitly so we don't rely on state snapshot if it's stale
-          executeSearch(arr, selectedTargetStore);
+          executeSearch(arr, targetStore);
           setShowScanner(true);
         }
       };
@@ -282,6 +282,7 @@ export function TeamMyWorkPage({ onScanSuccess }) {
           quantity: formData.quantity,
           position: formData.position,
           condition: formData.condition,
+          measure_unit: formData.unit,
           is_edit: true
         }, {
           headers: token ? { Authorization: `Bearer ${token}` } : {}
@@ -315,7 +316,8 @@ export function TeamMyWorkPage({ onScanSuccess }) {
           store: scannedItem.store,
           quantity: formData.quantity,
           position: formData.position,
-          condition: formData.condition
+          condition: formData.condition,
+          measure_unit: formData.unit
         }, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
 
         if (onScanSuccess) onScanSuccess();
@@ -507,8 +509,8 @@ export function TeamMyWorkPage({ onScanSuccess }) {
                   onClick={() => {
                     setSelectedTargetStore(store);
                     setShowStorePicker(false);
-                    // Open the scanner right after picking the store
-                    setTimeout(() => handleOpenScanner(), 50);
+                    // Open the scanner right after picking the store and pass the store explicitly!
+                    setTimeout(() => handleOpenScanner(store), 50);
                   }}
                   className="bg-gray-50 border-2 border-gray-100 text-gray-800 font-black py-4 rounded-2xl text-xl hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-colors active:scale-95"
                 >
