@@ -119,6 +119,7 @@ export function UsersPage() {
               <tr className="bg-gray-50/50 border-b border-gray-100">
                 <th className="py-4 px-6 text-xs font-bold text-gray-400 uppercase tracking-wider">Utilisateur</th>
                 <th className="py-4 px-6 text-xs font-bold text-gray-400 uppercase tracking-wider">Rôle</th>
+                <th className="py-4 px-6 text-xs font-bold text-gray-400 uppercase tracking-wider">Type Équipe</th>
                 <th className="py-4 px-6 text-xs font-bold text-gray-400 uppercase tracking-wider">Email</th>
                 <th className="py-4 px-6 text-xs font-bold text-gray-400 uppercase tracking-wider">Statut</th>
                 <th className="py-4 px-6 text-xs font-bold text-gray-400 uppercase tracking-wider">Dernière Connexion</th>
@@ -147,6 +148,25 @@ export function UsersPage() {
                     }`}>
                       {user.is_superuser ? 'Admin' : 'Team'}
                     </span>
+                  </td>
+                  <td className="py-4 px-6">
+                    {!user.is_superuser && (
+                      <select
+                        value={user.team_type || 'stock'}
+                        onChange={async (e) => {
+                          const newType = e.target.value;
+                          try {
+                            await api.post(`/users/${user.id}/set_team_type/`, { team_type: newType });
+                            setUsers(prev => prev.map(u => u.id === user.id ? {...u, team_type: newType} : u));
+                          } catch(err) { alert('Erreur'); }
+                        }}
+                        className="text-xs font-bold px-2 py-1 rounded-lg border border-gray-200 bg-gray-50 focus:outline-none focus:border-gray-400 cursor-pointer"
+                      >
+                        <option value="stock">📦 Stock</option>
+                        <option value="amortissable">📉 Amortissable</option>
+                      </select>
+                    )}
+                    {user.is_superuser && <span className="text-xs text-gray-300">—</span>}
                   </td>
                   <td className="py-4 px-6">
                     <span className="text-sm font-medium text-gray-600">{user.email || '—'}</span>

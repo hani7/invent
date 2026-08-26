@@ -11,10 +11,12 @@ import { LoginPage } from './pages/LoginPage'
 import { UsersPage } from './pages/UsersPage'
 import { TeamLoginPage } from './pages/TeamLoginPage'
 import { TeamApp } from './pages/TeamApp'
+import { TeamAmortissableApp } from './pages/TeamAmortissableApp'
 import { AmortissablePage } from './pages/AmortissablePage'
+import { EmplacementPage } from './pages/EmplacementPage'
 import { useWebSocket } from './hooks/useWebSocket'
 import api from './api/axios'
-import { LogOut, LayoutDashboard, FileSpreadsheet, Scale, Building2, Map, Users, TrendingDown } from 'lucide-react'
+import { LogOut, LayoutDashboard, FileSpreadsheet, Scale, Building2, Map, Users, TrendingDown, MapPin } from 'lucide-react'
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
@@ -121,6 +123,7 @@ export default function App() {
     { id: 'items-zones',  icon: Map,              label: 'ITEMS / ZONES' },
     { id: 'users',        icon: Users,            label: 'UTILISATEURS' },
     { id: 'amortissable', icon: TrendingDown,     label: 'AMORTISSABLE' },
+    { id: 'bureaux',      icon: MapPin,           label: 'BUREAUX' },
   ], [])
 
   const handleTabChange = useCallback((tabId) => {
@@ -137,8 +140,12 @@ export default function App() {
     return <LoginPage onLogin={() => setIsAuthenticated(true)} />
   }
 
-  // If authenticated but on /team, show TeamApp
+  // If authenticated but on /team, show correct TeamApp based on team_type
   if (isTeamRoute) {
+    const teamType = localStorage.getItem('team_type') || 'stock'
+    if (teamType === 'amortissable') {
+      return <TeamAmortissableApp />
+    }
     return <TeamApp />
   }
 
@@ -225,8 +232,9 @@ export default function App() {
         )}
         {activeTab === 'units' && <UnitsPage />}
         {activeTab === 'items-zones' && <ItemsZonesPage />}
-        {activeTab === 'users' && <UsersPage />}
+        {activeTab === 'users'        && <UsersPage />}
         {activeTab === 'amortissable' && <AmortissablePage />}
+        {activeTab === 'bureaux'      && <EmplacementPage />}
       </main>
 
 

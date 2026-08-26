@@ -18,6 +18,13 @@ export function TeamLoginPage({ onLogin }) {
       localStorage.setItem('refresh_token', res.data.refresh);
       localStorage.setItem('is_team', 'true');
       localStorage.setItem('team_username', username);
+      // Fetch team type
+      try {
+        const meRes = await api.get('/users/me/');
+        localStorage.setItem('team_type', meRes.data.team_type || 'stock');
+      } catch(e) {
+        localStorage.setItem('team_type', 'stock');
+      }
       onLogin();
     } catch (err) {
       setError('Identifiants incorrects');

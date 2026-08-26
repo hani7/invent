@@ -15,8 +15,8 @@ from django.conf import settings
 from django.core.files.storage import FileSystemStorage
 
 from django.contrib.auth.models import User
-from .models import StockItem, STORE, CONDITION, MEASURE_UNITS, UserActionLog
-from .serializers import StockItemSerializer, UserSerializer
+from .models import StockItem, STORE, CONDITION, MEASURE_UNITS, UserActionLog, AmortissableItem, Bureau, UserProfile
+from .serializers import StockItemSerializer, UserSerializer, AmortissableItemSerializer, BureauSerializer
 from .filters import StockItemFilter
 
 logger = logging.getLogger(__name__)
@@ -433,11 +433,19 @@ class UserViewSet(viewsets.ModelViewSet):
             prints_day=Count('id', filter=Q(action='PRINT', timestamp__date=today)),
         )
 
+        # Get team type
+        try:
+            team_type = request.user.profile.team_type
+        except UserProfile.DoesNotExist:
+            team_type = 'stock'
+
         return Response({
             'id':          request.user.id,
             'username':    request.user.username,
             'first_name':  request.user.first_name,
             'last_name':   request.user.last_name,
+            'is_staff':    request.user.is_staff,
+            'team_type':   team_type,
             'scansDay':    logs['scans_day'],
             'printsDay':   logs['prints_day'],
             'scansTotal':  logs['scans_total'],
@@ -454,4 +462,136 @@ class UserViewSet(viewsets.ModelViewSet):
             action=action,
             details=request.data.get('details', {}),
         )
+        # If printing, update the printed_by field on the specific item
+        if action == 'PRINT':
+            item_id = request.data.get('item_id')
+            if item_id:
+                try:
+                    from .models import StockItem
+                    item = StockItem.objects.get(pk=item_id)
+                    item.printed_by = request.user
+                    item.save(update_fields=['printed_by'])
+                except StockItem.DoesNotExist:
+                    pass
         return Response({'status': 'logged'})
+
+    @action(detail=True, methods=['post'], url_path='set_team_type')
+    def set_team_type(self, request, pk=None):
+        """POST /api/users/{id}/set_team_type/  body: {team_type: 'stock'|'amortissable'}"""
+        user = self.get_object()
+        team_type = request.data.get('team_type', 'stock')
+        if team_type not in ('stock', 'amortissable'):
+            return Response({'error': 'team_type must be stock or amortissable'}, status=400)
+        profile, _ = UserProfile.objects.get_or_create(user=user)
+        profile.team_type = team_type
+        profile.save()
+        return Response({'status': 'ok', 'team_type': team_type})
+
+
+# ─── Amortissable ─────────────────────────────────────────────────────────────
+class AmortissableItemViewSet(viewsets.ModelViewSet):
+    serializer_class = AmortissableItemSerializer
+    search_fields    = ['nomenclature', 'designation']
+
+    def get_queryset(self):
+        qs = AmortissableItem.objects.select_related('scanned_by').all()
+        unite = self.request.query_params.get('unite')
+        if unite:
+            qs = qs.filter(unite=unite)
+        located = self.request.query_params.get('located')
+        if located == '1':
+            qs = qs.exclude(location='')
+        elif located == '0':
+            qs = qs.filter(location='')
+        search = self.request.query_params.get('search')
+        if search:
+            qs = qs.filter(
+                Q(nomenclature__icontains=search) | Q(designation__icontains=search) | Q(location__icontains=search)
+            )
+        return qs
+
+    def get_permissions(self):
+        if self.action in ('list', 'retrieve', 'scan', 'mark_printed', 'stats'):
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), IsAdminUser()]
+
+    @action(detail=True, methods=['post'])
+    def scan(self, request, pk=None):
+        """POST /api/amortissable-items/{id}/scan/  body: {location: '...'}"""
+        item = self.get_object()
+        location = request.data.get('location', '').strip()
+        if not location:
+            return Response({'error': 'location is required'}, status=status.HTTP_400_BAD_REQUEST)
+        item.location   = location
+        item.scanned_at = timezone.now()
+        item.scanned_by = request.user
+        item.save(update_fields=['location', 'scanned_at', 'scanned_by'])
+        return Response(AmortissableItemSerializer(item).data)
+
+    @action(detail=True, methods=['post'])
+    def mark_printed(self, request, pk=None):
+        """POST /api/amortissable-items/{id}/mark_printed/"""
+        item = self.get_object()
+        item.printed_at = timezone.now()
+        item.printed_by = request.user
+        item.save(update_fields=['printed_at', 'printed_by'])
+        return Response(AmortissableItemSerializer(item).data)
+
+    @action(detail=False, methods=['get'])
+    def stats(self, request):
+        """GET /api/amortissable-items/stats/ → per-unite counts"""
+        from django.db.models import Count, Case, When, IntegerField
+        qs = AmortissableItem.objects.values('unite').annotate(
+            total=Count('id'),
+            located=Count(Case(When(~Q(location=''), then=1), output_field=IntegerField()))
+        ).order_by('unite')
+        return Response(list(qs))
+
+    @action(detail=False, methods=['post'], parser_classes=[MultiPartParser])
+    def import_excel(self, request):
+        """POST /api/amortissable-items/import_excel/  field: file"""
+        import openpyxl
+        from datetime import datetime
+        file_obj = request.FILES.get('file')
+        if not file_obj:
+            return Response({'error': 'No file'}, status=400)
+        try:
+            wb = openpyxl.load_workbook(file_obj, read_only=True, data_only=True)
+            created = updated = 0
+            for sheet_name in wb.sheetnames:
+                ws = wb[sheet_name]
+                rows = list(ws.iter_rows(min_row=2, values_only=True))
+                to_create = []
+                for row in rows:
+                    if not row or not row[0]: continue
+                    nomenclature = str(row[0]).strip()
+                    designation  = str(row[1]).strip() if row[1] else ''
+                    date_acq     = None
+                    if row[2]:
+                        if isinstance(row[2], datetime):
+                            date_acq = row[2].date()
+                        else:
+                            try: date_acq = datetime.strptime(str(row[2]), '%Y-%m-%d').date()
+                            except: pass
+                    # Upsert
+                    obj, was_created = AmortissableItem.objects.update_or_create(
+                        nomenclature=nomenclature,
+                        defaults=dict(designation=designation, date_acquisition=date_acq, unite=sheet_name)
+                    )
+                    if was_created: created += 1
+                    else: updated += 1
+            return Response({'created': created, 'updated': updated, 'total': created + updated})
+        except Exception as e:
+            return Response({'error': str(e)}, status=500)
+
+
+# ─── Bureau ViewSet ────────────────────────────────────────────────────────────
+class BureauViewSet(viewsets.ModelViewSet):
+    queryset         = Bureau.objects.all()
+    serializer_class = BureauSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_permissions(self):
+        if self.action in ('list', 'retrieve'):
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), IsAdminUser()]

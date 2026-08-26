@@ -285,8 +285,10 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BO1', 
 
   // Attach print function to window for ItemForm
   useEffect(() => {
-    window.printTicket = (item) => {
-      // All authenticated users get full web access
+    window.printTicket = async (item) => {
+      try {
+        await api.post('/users/log_action/', { action: 'PRINT', item_id: item.id })
+      } catch (e) { console.error('Print log error', e) }
       setTicketToPrint(item)
     }
     return () => { delete window.printTicket }
@@ -322,7 +324,7 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BO1', 
         last_scan_date: apiItem.last_counted_at ? new Date(apiItem.last_counted_at).toLocaleDateString() : '',
         last_scan_time: apiItem.last_counted_at ? new Date(apiItem.last_counted_at).toLocaleTimeString() : '',
         scanned_by: apiItem.last_counted_by_name || '',
-        printed_by: apiItem.updated_by_name || '',
+        printed_by: apiItem.printed_by_name || '',
       }))
 
       setItems(pg === 1 ? mappedItems : prev => [...prev, ...mappedItems])
@@ -646,13 +648,25 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BO1', 
         <>
           <style>{`
             @media print {
-              .no-print { display: none !important; }
-              header, nav { display: none !important; }
-              html, body, #root, .h-screen, main, .overflow-hidden, .overflow-y-auto, .fixed, .inset-0 {
-                height: auto !important; min-height: 100vh !important; overflow: visible !important; position: static !important; transform: none !important; padding: 0 !important; margin: 0 !important; background: white !important;
+              /* 1. Hide EVERYTHING using visibility */
+              * { visibility: hidden !important; }
+              
+              /* 2. Show ONLY the ticket and its children */
+              .print-ticket, .print-ticket * { visibility: visible !important; }
+              
+              /* 3. Position ticket at top-left */
+              .print-ticket {
+                position: fixed !important;
+                top: 0 !important;
+                left: 0 !important;
+                width: 102mm !important;
+                height: 65mm !important;
+                background: white !important;
+                display: flex !important;
+                flex-direction: column !important;
+                overflow: hidden !important;
               }
-              .print-wrapper { position: static !important; background: white !important; display: flex !important; align-items: center !important; justify-content: center !important; }
-              .print-inner { position: static !important; width: 102mm !important; max-width: 102mm !important; height: 65mm !important; min-height: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; border: none !important; background: white !important; }
+              
               @page { size: 102mm 65mm; margin: 0; }
             }
           `}</style>
@@ -681,7 +695,7 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BO1', 
                 {/* ── TICKET LAYOUT — exact PDF structure ── */}
                 <div
                   id="print-section"
-                  className="print-inner"
+                  className="print-ticket"
                   style={{
                     background: 'white',
                     width: '102mm', height: '65mm',

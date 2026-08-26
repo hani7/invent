@@ -5,6 +5,7 @@ import { TeamSituationPage } from './TeamSituationPage';
 import { TeamUnitsPage } from './TeamUnitsPage';
 import { TeamMyWorkPage } from './TeamMyWorkPage';
 import localforage from 'localforage';
+import PullToRefresh from 'react-simple-pull-to-refresh';
 
 import api from '../api/axios';
 
@@ -124,7 +125,12 @@ export function TeamApp() {
       {/* Main Content */}
       <main className="flex-1 flex flex-col p-6 gap-6 relative z-10">
         {currentView === 'dashboard' && (
-          <>
+          <PullToRefresh 
+            onRefresh={() => new Promise(resolve => { loadStats(); setTimeout(resolve, 800); })} 
+            pullingContent={<div className="text-center py-4 text-xs font-bold text-gray-500">Tirer pour rafraîchir...</div>} 
+            refreshingContent={<div className="text-center py-4 text-xs font-bold text-red-500">Mise à jour...</div>}
+          >
+            <div className="flex flex-col gap-6 pt-2 pb-10">
             {/* Welcome Section */}
         <div>
           <h1 className="text-2xl font-black text-gray-900 tracking-tight">Hi, {username} 👋</h1>
@@ -189,7 +195,8 @@ export function TeamApp() {
             <p className="text-xs text-gray-500 font-medium mt-1">Générer une nouvelle étiquette 45x58mm</p>
           </div>
         </button>
-          </>
+            </div>
+          </PullToRefresh>
         )}
 
         {currentView === 'situation' && (

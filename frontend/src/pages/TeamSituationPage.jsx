@@ -1,16 +1,40 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { TableVirtuoso } from 'react-virtuoso';
-import { Search, FileSpreadsheet, Camera, X, ScanLine, RefreshCw, LayoutGrid } from 'lucide-react';
+import { Search, FileSpreadsheet, Camera, X, ScanLine, RefreshCw, LayoutGrid, Printer } from 'lucide-react';
 import { Capacitor } from '@capacitor/core';
 import { scanBarcodeNative } from '../hooks/useNativeScanner';
 import api from '../api/axios';
+import JsBarcode from 'jsbarcode';
 import PullToRefresh from 'react-simple-pull-to-refresh';
+
+// ── Local barcode component (uses JsBarcode, no external API) ──
+function BarcodeBar({ value, height = 40 }) {
+  const svgRef = useRef()
+  useEffect(() => {
+    if (!svgRef.current || !value) return
+    try {
+      JsBarcode(svgRef.current, value, {
+        format: 'CODE128',
+        lineColor: '#000',
+        background: 'transparent',
+        width: 1.8,
+        height,
+        displayValue: false,
+        margin: 0,
+      })
+    } catch (e) {
+      // silently ignore invalid characters
+    }
+  }, [value, height])
+  return <svg ref={svgRef} style={{ display: 'block', maxWidth: '100%' }} />
+}
 
 export function TeamSituationPage() {
   const [search, setSearch]           = useState('');
   const [activeTab, setActiveTab]     = useState('TOUS'); // Default to TOUS (All)
   const [showScanner, setShowScanner] = useState(false);
   const [scanResult, setScanResult]   = useState('');
+  const [ticketToPrint, setTicketToPrint] = useState(null);
   
   const [items, setItems]             = useState([]);
   const [page, setPage]               = useState(1);
@@ -66,6 +90,85 @@ export function TeamSituationPage() {
       setPage(nextPage);
       loadFromApi(nextPage, true);
     }
+  };
+
+  // Close overlays with ESC
+  useEffect(() => {
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') {
+        if (ticketToPrint) setTicketToPrint(null);
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [ticketToPrint]);
+
+  const handlePrint = async (item) => {
+    try {
+      const token = localStorage.getItem('access_token');
+      await api.post('/users/log_action/', { action: 'PRINT', item_id: item.id }, { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    } catch (e) { console.error('Print log error', e); }
+    
+    setTicketToPrint(item);
+  };
+
+  const handleLaunchPrint = (item) => {
+    // Generate barcode SVG inline using JsBarcode
+    const makeBarcodesvg = (value) => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      try { JsBarcode(svg, value || 'N/A', { format: 'CODE128', lineColor: '#000', background: 'transparent', width: 1.8, height: 26, displayValue: false, margin: 0 }); }
+      catch (e) { /* invalid chars */ }
+      return svg.outerHTML;
+    };
+
+    const pn   = item.part_number   || 'N/A';
+    const sn   = item.serial_number || item.batch_number || 'N/A';
+    const desc = item.description   || '';
+    const mag  = item.store         || '—';
+    const pos  = item.location      || '—';
+    const owner = item.owner || item.store || '—';
+
+    const html = `<!DOCTYPE html><html><head><meta charset="UTF-8">
+      <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        @page { size: 102mm 65mm; margin: 0; }
+        body { width: 102mm; height: 65mm; font-family: Arial, Helvetica, sans-serif; font-weight: 900; color: #000; background: white; display: flex; flex-direction: column; padding: 2mm 3mm 0 3mm; overflow: hidden; }
+        .top { flex: 1; display: flex; gap: 2mm; min-height: 0; }
+        .barcodes { flex: 0 0 60%; display: flex; flex-direction: column; gap: 1.5mm; justify-content: center; padding-left: 35px; }
+        .bc-wrap { display: flex; flex-direction: column; align-items: center; }
+        .bc-val { font-size: 8.5pt; font-weight: 800; letter-spacing: 0.5px; margin-top: 1px; text-align: center; }
+        .logo-wrap { flex: 0 0 40%; display: flex; align-items: flex-start; justify-content: flex-end; padding-top: 1mm; padding-right: 2mm; }
+        .logo-wrap img { height: 12mm; width: auto; object-fit: contain; filter: brightness(0); }
+        .desc-box { border: 2px solid #000; border-radius: 5mm; padding: 1.5mm 3mm; display: flex; flex-direction: column; justify-content: space-between; min-height: 13mm; margin-left: 20px; }
+        .desc-name { font-weight: 900; font-size: 12pt; line-height: 1.2; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+        .desc-meta { display: flex; justify-content: space-between; font-weight: 900; font-size: 11pt; }
+        .spacer { height: 35px; flex-shrink: 0; }
+        svg { display: block; max-width: 100%; }
+      </style>
+    </head><body>
+      <div class="top">
+        <div class="barcodes">
+          <div class="bc-wrap">${makeBarcodesvg(pn)}<span class="bc-val">${pn}</span></div>
+          <div class="bc-wrap">${makeBarcodesvg(sn)}<span class="bc-val">${sn}</span></div>
+        </div>
+        <div class="logo-wrap"><img src="/air.png" alt="Air Algerie"></div>
+      </div>
+      <div class="desc-box">
+        <div class="desc-name">${desc}</div>
+        <div class="desc-meta">
+          <span>${owner}</span>
+          <span>Mag : ${mag}</span>
+          <span>Pos : ${pos}</span>
+        </div>
+      </div>
+      <div class="spacer"></div>
+    </body></html>`;
+
+    const win = window.open('', '_blank', 'width=400,height=300');
+    win.document.write(html);
+    win.document.close();
+    win.focus();
+    setTimeout(() => { win.print(); win.close(); }, 600);
   };
 
   /* ── Scanner ─────────────────────────────────────────────────── */
@@ -140,24 +243,30 @@ export function TeamSituationPage() {
     <div className="flex flex-col h-[calc(100vh-140px)] bg-white rounded-3xl shadow-sm border border-gray-100 overflow-hidden relative">
 
       {/* ── Header ── */}
-      <div className="p-4 border-b border-gray-100 bg-gray-50 flex items-center justify-between z-10 gap-2">
-        <h2 className="text-base font-black text-gray-900 tracking-tight shrink-0">Situation Magasin</h2>
-        <div className="flex items-center gap-2 flex-1 justify-end">
-          <div className="relative flex-1 max-w-[200px]">
-            <Search size={13} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
+      <div className="bg-white border-b border-gray-100 p-3 relative z-10 flex flex-col gap-3">
+        <h2 className="text-sm font-black text-gray-900 uppercase tracking-tight">Situation Magasin</h2>
+        <div className="flex items-center gap-3">
+          <button
+            onClick={handleScanButton}
+            className="p-3 bg-[#e3000f] text-white rounded-xl shadow-md hover:bg-red-700 active:scale-95 transition-all"
+          >
+            <Camera size={20} />
+          </button>
+          <div className="relative flex-1">
+            <Search size={18} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
             <input
               type="text"
-              placeholder="Rechercher..."
-              className="w-full pl-7 pr-3 py-1.5 bg-white border border-gray-200 rounded-xl text-xs focus:outline-none focus:border-[#e3000f] shadow-sm"
+              placeholder="Rechercher (PN, SN, Desc...)"
+              className="w-full pl-10 pr-4 py-3 bg-white border-2 border-gray-200 rounded-2xl text-sm font-bold focus:outline-none focus:border-[#e3000f] shadow-sm transition-colors"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
           <button
             onClick={() => loadFromApi(1, false)}
-            className="p-1.5 bg-gray-100 rounded-xl text-gray-500 active:scale-95 transition-transform"
+            className="p-3 bg-gray-100 rounded-xl text-gray-600 hover:bg-gray-200 active:scale-95 transition-all"
           >
-            <RefreshCw size={14} />
+            <RefreshCw size={20} />
           </button>
         </div>
       </div>
@@ -242,31 +351,31 @@ export function TeamSituationPage() {
                 fixedHeaderContent={() => (
                   <tr className="bg-white border-b border-gray-200 shadow-[0_2px_5px_rgba(0,0,0,0.02)]">
                     {apiCols.map(col => (
-                      <th key={col} className="px-3 py-2 text-left text-[10px] font-black text-gray-400 uppercase tracking-wider sticky top-0 bg-white">
+                      <th key={col} className="px-3 py-3 text-left text-[11px] font-black text-gray-400 uppercase tracking-wider sticky top-0 bg-gray-50">
                         {col.replace(/_/g, ' ')}
                       </th>
                     ))}
+                    <th className="px-3 py-3 text-center text-[11px] font-black text-gray-400 uppercase tracking-wider sticky top-0 bg-gray-50">
+                      Action
+                    </th>
                   </tr>
                 )}
-                itemContent={(idx, row) => (
+                itemContent={(index, item) => (
                   <>
                     {apiCols.map(col => (
-                      <td key={col} className={`px-3 py-2.5 text-xs text-gray-700 border-b border-gray-50 bg-white whitespace-nowrap ${
-                        search && String(row[col]).toLowerCase().includes(search.toLowerCase())
-                          ? 'text-[#e3000f] font-bold bg-red-50'
-                          : 'text-gray-700'
-                      }`}>
-                        {col.toLowerCase() === 'part_number' ? (
-                           <span className="font-bold text-[#e3000f] bg-red-50 px-2 py-0.5 rounded-md">{row[col] || '-'}</span>
-                        ) : col.toLowerCase() === 'store' ? (
-                           <span className="font-bold bg-gray-100 px-2 py-0.5 rounded-md text-gray-700">{row[col] || '-'}</span>
-                        ) : col.toLowerCase() === 'quantity' ? (
-                           <span className="font-black text-gray-900">{row[col] || '0'}</span>
-                        ) : (
-                          row[col] || '-'
-                        )}
+                      <td key={col} className={`px-3 py-4 text-xs border-b border-gray-100 ${col === 'part_number' ? 'font-black text-[#e3000f]' : 'text-gray-700 font-medium'}`}>
+                        {item[col] !== null ? String(item[col]) : ''}
                       </td>
                     ))}
+                    <td className="px-3 py-4 border-b border-gray-100 text-center">
+                      <button 
+                        onClick={() => handlePrint(item)}
+                        className="p-2.5 bg-red-50 text-[#e3000f] rounded-xl hover:bg-red-100 transition-colors shadow-sm"
+                        title="Imprimer le ticket"
+                      >
+                        <Printer size={18} />
+                      </button>
+                    </td>
                   </>
                 )}
                 components={{
@@ -279,6 +388,157 @@ export function TeamSituationPage() {
           </>
         )}
       </div>
+      
+      {/* ─── PRINT OVERLAY ─── */}
+      {ticketToPrint && (
+        <>
+          <style>{`
+            @media print {
+              /* 1. Hide EVERYTHING using visibility (maintains layout) */
+              * { visibility: hidden !important; }
+              
+              /* 2. Show ONLY the ticket and all its children */
+              .print-ticket, .print-ticket * { visibility: visible !important; }
+              
+              /* 3. Position ticket at exact top-left corner of page */
+              .print-ticket {
+                position: fixed !important;
+                top: 0 !important;
+                left: 0 !important;
+                width: 102mm !important;
+                height: 65mm !important;
+                border: 2px solid #000 !important;
+                background: white !important;
+                display: flex !important;
+                flex-direction: column !important;
+                overflow: hidden !important;
+              }
+              
+              /* 4. Page size */
+              @page { size: 102mm 65mm; margin: 0; }
+            }
+          `}</style>
+          
+          <div className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/60 backdrop-blur-sm print-wrapper">
+            <div className="bg-white rounded-2xl w-[90%] max-w-2xl flex flex-col overflow-hidden shadow-2xl animate-in zoom-in-95 duration-200 print-modal">
+              <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/50 no-print">
+                <div className="flex items-center gap-3">
+                  <Printer className="text-gray-800" size={24} />
+                  <div>
+                    <h2 className="text-lg font-bold text-gray-900">Impression du Ticket</h2>
+                    <p className="text-xs text-gray-500">Format : Étiquette Magasin (102x65mm)</p>
+                  </div>
+                </div>
+                <div className="flex gap-2">
+                  <button onClick={() => setTicketToPrint(null)} className="px-4 py-2 bg-gray-200 hover:bg-gray-300 rounded-lg text-sm font-bold text-gray-700 transition-colors">
+                    Annuler
+                  </button>
+                  <button onClick={() => { handleLaunchPrint(ticketToPrint); setTicketToPrint(null); }} className="px-4 py-2 bg-gray-900 hover:bg-black rounded-lg text-sm font-bold text-white transition-colors flex items-center gap-2 shadow-md">
+                    <Printer size={16} /> Lancer l'impression
+                  </button>
+                </div>
+              </div>
+              
+              <div className="flex-1 overflow-y-auto bg-gray-50 p-8 flex justify-center no-print-bg">
+                {/* ── TICKET LAYOUT — exact PDF structure ── */}
+                <div
+                  id="print-section"
+                  className="print-ticket"
+                  style={{
+                    background: 'white',
+                    width: '102mm', height: '65mm',
+                    border: '2px solid #000',
+                    boxSizing: 'border-box',
+                    fontFamily: 'Arial, Helvetica, sans-serif',
+                    color: '#000',
+                    fontWeight: 900,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    padding: '2mm 3mm 0 3mm',
+                    gap: '0mm',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {/* ── TOP ROW: barcodes left | logo right ── */}
+                  <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: '2mm' }}>
+
+                    {/* LEFT: Two stacked barcodes — 60% width, no labels */}
+                    <div style={{ flex: '0 0 60%', display: 'flex', flexDirection: 'column', gap: '1.5mm', justifyContent: 'center', paddingLeft: '35px' }}>
+                      {/* Barcode 1 + value */}
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                        <BarcodeBar value={ticketToPrint.part_number || 'N/A'} height={26} />
+                        <span style={{ fontSize: '8.5pt', fontWeight: 800, letterSpacing: '0.5px', marginTop: '1px', textAlign: 'center', fontFamily: 'Poppins, sans-serif' }}>
+                          {ticketToPrint.part_number || 'N/A'}
+                        </span>
+                      </div>
+                      {/* Barcode 2 + value */}
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                        <BarcodeBar value={ticketToPrint.serial_number || ticketToPrint.batch_number || 'N/A'} height={26} />
+                        <span style={{ fontSize: '8.5pt', fontWeight: 800, letterSpacing: '0.5px', marginTop: '1px', textAlign: 'center', fontFamily: 'Poppins, sans-serif' }}>
+                          {ticketToPrint.serial_number || ticketToPrint.batch_number || 'N/A'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* RIGHT: logo only */}
+                    <div style={{ flex: '0 0 40%', display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-end', paddingTop: '1mm', paddingRight: '2mm' }}>
+                      <img src="/air.png" alt="Air Algerie" style={{ height: '12mm', width: 'auto', objectFit: 'contain', filter: 'brightness(0)' }} />
+                    </div>
+
+                  </div>
+
+                  {/* ── BOTTOM: Description box — full width, rounded thick border ── */}
+                  <div style={{
+                    border: '2px solid #000',
+                    borderRadius: '5mm',
+                    padding: '1.5mm 3mm',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    minHeight: '13mm',
+                    marginLeft: '20px',
+                  }}>
+                    <div style={{ fontWeight: 900, fontSize: '12pt', lineHeight: 1.2, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+                      {ticketToPrint.description || 'Description'}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '11pt' }}>
+                      <span>{
+                        ticketToPrint.owner ||
+                        ticketToPrint.Owner ||
+                        ticketToPrint.OWNER ||
+                        (ticketToPrint.originalData && (
+                          ticketToPrint.originalData.Owner ||
+                          ticketToPrint.originalData.owner ||
+                          ticketToPrint.originalData.OWNER
+                        )) ||
+                        ticketToPrint.station ||
+                        ticketToPrint.store ||
+                        '—'
+                      }</span>
+                      <span>Mag : {ticketToPrint.store || '—'}</span>
+                      <span>Pos : {
+                        ticketToPrint.location ||
+                        ticketToPrint.LOCATION ||
+                        ticketToPrint.Location ||
+                        ticketToPrint.location_desc ||
+                        (ticketToPrint.originalData && (
+                          ticketToPrint.originalData.location ||
+                          ticketToPrint.originalData.LOCATION ||
+                          ticketToPrint.originalData.Location ||
+                          ticketToPrint.originalData.location_desc
+                        )) || '—'
+                      }</span>
+                    </div>
+                  </div>
+                  {/* 35px bottom spacer — reliable in print */}
+                  <div style={{ height: '35px', flexShrink: 0 }} />
+
+                </div>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

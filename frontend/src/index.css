@@ -7,6 +7,12 @@
   font-family: "Poppins", -apple-system, BlinkMacSystemFont, sans-serif !important;
 }
 
+/* ── Global button pill shape ──────────────────────────────────────────────── */
+button, [type="button"], [type="submit"], [type="reset"],
+.btn, label[class*="cursor-pointer"] {
+  border-radius: 15px !important;
+}
+
 body {
   margin: 0;
   font-family: "Poppins", -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text",

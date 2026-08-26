@@ -97,6 +97,11 @@ class StockItem(models.Model):
         on_delete=models.SET_NULL,
         related_name='stock_updates'
     )
+    printed_by    = models.ForeignKey(
+        User, null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name='printed_items'
+    )
     notes         = models.TextField(blank=True)
 
     class Meta:
@@ -123,3 +128,57 @@ class UserActionLog(models.Model):
 
     def __str__(self):
         return f"{self.user.username} - {self.action} at {self.timestamp}"
+
+
+# ─── User Profile (team type) ──────────────────────────────────────────────────
+class UserProfile(models.Model):
+    TEAM_STOCK         = 'stock'
+    TEAM_AMORTISSABLE  = 'amortissable'
+    TEAM_TYPE_CHOICES  = [
+        (TEAM_STOCK,        'Équipe Stock'),
+        (TEAM_AMORTISSABLE, 'Équipe Amortissable'),
+    ]
+    user      = models.OneToOneField(User, on_delete=models.CASCADE, related_name='profile')
+    team_type = models.CharField(max_length=20, choices=TEAM_TYPE_CHOICES, default=TEAM_STOCK)
+
+    def __str__(self):
+        return f"{self.user.username} — {self.get_team_type_display()}"
+
+
+# ─── Amortissable ─────────────────────────────────────────────────────────────
+class AmortissableItem(models.Model):
+    nomenclature     = models.CharField(max_length=100, unique=True, db_index=True)
+    designation      = models.CharField(max_length=500)
+    date_acquisition = models.DateField(null=True, blank=True)
+    unite            = models.CharField(max_length=200, blank=True, db_index=True)  # sheet name
+    location         = models.CharField(max_length=300, blank=True)   # assigned after scan
+    scanned_at       = models.DateTimeField(null=True, blank=True)
+    scanned_by       = models.ForeignKey(
+        User, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='amortissable_scans'
+    )
+    printed_at       = models.DateTimeField(null=True, blank=True)
+    printed_by       = models.ForeignKey(
+        User, null=True, blank=True,
+        on_delete=models.SET_NULL, related_name='amortissable_prints'
+    )
+    created_at       = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['unite', 'nomenclature']
+
+    def __str__(self):
+        return f"[{self.unite}] {self.nomenclature} — {self.designation}"
+
+
+# ─── Bureau (manually managed list of offices / rooms) ────────────────────────
+class Bureau(models.Model):
+    designation = models.CharField(max_length=300, unique=True)
+    fonction    = models.CharField(max_length=300, blank=True)
+    created_at  = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['designation']
+
+    def __str__(self):
+        return self.designation
