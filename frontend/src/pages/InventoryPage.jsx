@@ -1,11 +1,12 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import { useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { iOSCard } from '../components/iOSCard'
 import { iOSModalSheet } from '../components/iOSModalSheet'
 import api from '../api/axios'
 import localforage from 'localforage'
+import JsBarcode from 'jsbarcode'
 import {
-  Search, Filter, ChevronRight, X, Save, Trash2,
-  Package, MapPin, Hash, Weight, Printer, FileSpreadsheet, Edit2
+  Search, Filter, ChevronRight, ChevronLeft, X, Save, Trash2,
+  Package, MapPin, FileSpreadsheet, Edit2, Printer
 } from 'lucide-react'
 
 const CONDITION_BADGE = {
@@ -18,23 +19,64 @@ const CONDITION_FR = {
   OVERHAUL: 'RÉVISÉ', SV: 'SV', US: 'US', SCRAP: 'REBUT',
 }
 
-function ItemRow({ item, index, dynamicCols, onSelect }) {
+// ── Local barcode component (uses JsBarcode, no external API) ──
+function BarcodeBar({ value, height = 40 }) {
+  const svgRef = useRef()
+  useEffect(() => {
+    if (!svgRef.current || !value) return
+    try {
+      JsBarcode(svgRef.current, value, {
+        format: 'CODE128',
+        lineColor: '#000',
+        background: 'transparent',
+        width: 1.8,
+        height,
+        displayValue: false,
+        margin: 0,
+      })
+    } catch (e) {
+      // silently ignore invalid characters
+    }
+  }, [value, height])
+  return <svg ref={svgRef} style={{ display: 'block', maxWidth: '100%' }} />
+}
+
+function ItemRow({ item, index, onSelect }) {
   const condClass = CONDITION_BADGE[item.condition] ?? 'badge-gray'
-  const isDynamic = item.originalData != null
 
   return (
     <tr onClick={() => onSelect(item)} className="hover:bg-red-50/30 border-b border-gray-100/60 transition-colors bg-white group cursor-pointer text-center">
       <td className="px-5 py-3.5 text-[12px] font-bold text-gray-400 border-r border-gray-50 bg-gray-50/30 text-center">{index}</td>
-      {dynamicCols.map((col, i) => (
-         <td key={i} className={`px-5 py-3.5 text-[12px] font-medium text-gray-700 ${i===0?'font-bold text-gray-900 border-r border-gray-50 text-left':''} max-w-[200px] truncate text-left`} title={isDynamic ? item.originalData[col] : item[col]}>
-           {isDynamic ? item.originalData[col] : item[col]}
-         </td>
-      ))}
+      <td className="px-5 py-3.5 text-[12px] font-bold text-gray-900 border-r border-gray-50 text-left max-w-[200px] truncate" title={item.part_number}>{item.part_number}</td>
+      <td className="px-5 py-3.5 text-[12px] font-medium text-gray-700 text-left max-w-[200px] truncate" title={item.description}>{item.description}</td>
+      <td className="px-5 py-3.5 text-[12px] font-medium text-gray-700 text-left">{item.quantity}</td>
+      <td className="px-5 py-3.5 text-[12px] font-medium text-gray-700 text-left">{item.unit_price}</td>
+      <td className="px-5 py-3.5 text-[12px] font-medium text-gray-700 text-left font-bold">{item.total_amount}</td>
       <td className="px-6 py-3.5 text-[12px] font-medium text-gray-400 border-l border-dashed border-gray-200 bg-blue-50/10 text-center font-bold text-blue-600">{item.c1 || '—'}</td>
       <td className="px-6 py-3.5 text-[12px] font-medium text-gray-400 border-l border-dashed border-gray-200 bg-purple-50/10 text-center font-bold text-purple-600">{item.c2 || '—'}</td>
       <td className="px-6 py-3.5 text-[12px] font-medium text-gray-400 border-l border-dashed border-gray-200 bg-green-50/10 text-center font-bold text-green-600">{item.c3 || '—'}</td>
       <td className="px-6 py-3.5 text-[12px] font-medium text-gray-700 border-l border-dashed border-gray-200">{item.location || '—'}</td>
       <td className="px-6 py-3.5 text-[12px] font-medium text-gray-700 border-l border-dashed border-gray-200">{item.measure_unit || '—'}</td>
+      {/* Last Scan Date */}
+      <td className="px-6 py-3.5 text-[12px] font-medium text-gray-700 border-l border-dashed border-gray-200 whitespace-nowrap">
+        {item.last_scan_date || '—'}
+      </td>
+      {/* Last Scan Time */}
+      <td className="px-6 py-3.5 text-[12px] font-medium text-gray-700 border-l border-dashed border-gray-200 whitespace-nowrap">
+        {item.last_scan_time || '—'}
+      </td>
+      {/* Scanne par */}
+      <td className="px-6 py-3.5 text-[12px] border-l border-dashed border-gray-200 whitespace-nowrap">
+        {item.scanned_by
+          ? <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-blue-50 text-blue-700 rounded-full font-semibold text-[11px]">{item.scanned_by}</span>
+          : <span className="text-gray-400">—</span>}
+      </td>
+      {/* Imprime par */}
+      <td className="px-6 py-3.5 text-[12px] border-l border-dashed border-gray-200 whitespace-nowrap">
+        {item.printed_by
+          ? <span className="inline-flex items-center gap-1 px-2 py-0.5 bg-purple-50 text-purple-700 rounded-full font-semibold text-[11px]">{item.printed_by}</span>
+          : <span className="text-gray-400">—</span>}
+      </td>
       <td className="px-6 py-3.5 text-right">
         {item.condition ? (
           <span className={`badge ${condClass}`}>{CONDITION_FR[item.condition] || item.condition}</span>
@@ -179,6 +221,11 @@ function ItemForm({ item, choices, onSave, onDelete, onClose }) {
 
   const handleDelete = async () => {
     if (!window.confirm('Delete this item?')) return
+    // Local-only items cannot be deleted via the API
+    if (!item?.id || String(item.id).startsWith('excel-') || String(item.id).startsWith('mock-')) {
+      onSave(); onClose()
+      return
+    }
     await api.delete(`/inventory/${item.id}/`)
     onSave(); onClose()
   }
@@ -223,7 +270,7 @@ function ItemForm({ item, choices, onSave, onDelete, onClose }) {
   )
 }
 
-export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', setActiveTab }) {
+export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BO1', setActiveTab, refreshTrigger }) {
   const [items, setItems]       = useState([])
   const [total, setTotal]       = useState(0)
   const [page, setPage]         = useState(1)
@@ -239,6 +286,7 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
   // Attach print function to window for ItemForm
   useEffect(() => {
     window.printTicket = (item) => {
+      // All authenticated users get full web access
       setTicketToPrint(item)
     }
     return () => { delete window.printTicket }
@@ -258,120 +306,67 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
 
   const load = useCallback(async (pg = 1, q = search, f = filters, tab = activeTab) => {
     setLoading(true)
-    await new Promise(resolve => setTimeout(resolve, 50)) // Yield to browser to paint loading spinner
+    await new Promise(resolve => setTimeout(resolve, 50))
 
     try {
-      let results = []
-      let totalCount = 0
+      let storeFilter = tab === 'TOUS' ? '' : tab
+      const res = await api.get(`/inventory/?page=${pg}&page_size=20&search=${encodeURIComponent(q)}&store=${encodeURIComponent(storeFilter)}`)
       
-      try {
-        const params = { page: pg, search: q, ...Object.fromEntries(Object.entries(f).filter(([,v]) => v)) }
-        const res = await api.get('/inventory/', { params })
-        results = res.data.results
-        totalCount = res.data.count
-      } catch (e) {
-        console.log("Backend failed, falling back to local Excel data")
-      }
+      const results = res.data.results || []
+      
+      const mappedItems = results.map(apiItem => ({
+        ...apiItem,
+        c1: apiItem.scan_count >= 1 ? (apiItem.c1_quantity !== null ? `${apiItem.c1_quantity} ✓` : '✓') : '',
+        c2: apiItem.scan_count >= 2 ? (apiItem.c2_quantity !== null ? `${apiItem.c2_quantity} ✓` : '✓') : '',
+        c3: apiItem.scan_count >= 3 ? (apiItem.c3_quantity !== null ? `${apiItem.c3_quantity} ✓` : '✓') : '',
+        last_scan_date: apiItem.last_counted_at ? new Date(apiItem.last_counted_at).toLocaleDateString() : '',
+        last_scan_time: apiItem.last_counted_at ? new Date(apiItem.last_counted_at).toLocaleTimeString() : '',
+        scanned_by: apiItem.last_counted_by_name || '',
+        printed_by: apiItem.updated_by_name || '',
+      }))
 
-      // Si le backend est vide, on charge les données du fichier Excel
-      if (results.length === 0) {
-        let allItems = []
-        try {
-          const cachedParsedSheets = await localforage.getItem('excel_parsed_sheets')
-          
-          if (cachedParsedSheets && cachedParsedSheets[tab]) {
-            const cachedData = cachedParsedSheets[tab]
-            
-            if (cachedData && Array.isArray(cachedData) && cachedData.length > 0) {
-              const rowKeys = Object.keys(cachedData[0])
-              
-              const findKey = (possibleKeys) => {
-                for (let k of possibleKeys) {
-                  const match = rowKeys.find(rk => rk.trim().toUpperCase() === k.toUpperCase())
-                  if (match) return match
-                }
-                return null
-              }
-
-              const kPartNumber = findKey(['PART NUMBER', 'REFERENCE', 'PN'])
-              const kSerial = findKey(['SERIAL NUMBER', 'SN', 'SERIAL-/BATCH NUMBER', 'SERIAL/BATCH NUMBER', 'BATCH NUMBER'])
-              const kBatch = findKey(['BATCH NUMBER', 'BATCH'])
-              const kDesc = findKey(['DESCRIPTION', 'DESIGNATION'])
-              const kStore = findKey(['MAG', 'STORE'])
-              const kLocation = findKey(['POS', 'LOCATION', 'POSITION'])
-              const kMeasureUnit = findKey(['UM', 'UNIT', 'MEASURE UNIT', 'MEASURE_UNIT'])
-              const kQuantity = findKey(['QTE', 'QUANTITY'])
-              const kPrice = findKey(['PRIX', 'PRICE', 'UNIT PRICE'])
-              const kCondition = findKey(['CONDITION', 'ETAT'])
-
-              cachedData.forEach((row, index) => {
-                allItems.push({
-                  id: `excel-${tab}-${index}`,
-                  part_number: (kPartNumber ? row[kPartNumber] : '') || `PN-${index}`,
-                  serial_number: kSerial ? row[kSerial] : '',
-                  batch_number: kBatch ? row[kBatch] : '',
-                  description: (kDesc ? row[kDesc] : '') || `Article ${index}`,
-                  store: (kStore ? row[kStore] : '') || tab,
-                  location: row['_location'] || '', // Loaded from previous physical edit, or empty
-                  measure_unit: row['_measure_unit'] || '', 
-                  quantity: (kQuantity ? row[kQuantity] : '') || 1,
-                  unit_price: (kPrice ? row[kPrice] : '') || (index % 2 === 0 ? 50000 : 80000),
-                  condition: row['_condition'] || '', 
-                  c1: row['_c1'] || '',
-                  c2: row['_c2'] || '',
-                  c3: row['_c3'] || '',
-
-                  repairable: false,
-                  originalData: row,
-                })
-              })
-            }
-          }
-        } catch (e) {
-          console.error("Localforage error", e)
-        }
-
-        // Fallback: Si aucun fichier Excel n'a été importé, on injecte de fausses données de test
-        if (allItems.length === 0) {
-          const mockItems = [
-            // BO1 Items
-            { id: 'mock-b1', part_number: 'ENG-7890-X', serial_number: 'SN-B991', description: 'Moteur Principal d\'avion', store: 'BO1', location: '', measure_unit: '', quantity: 1, unit_price: 1500000, condition: '', originalData: { 'Part Number': 'ENG-7890-X', 'Description': 'Moteur Principal d\'avion' } },
-            { id: 'mock-b2', part_number: 'VALVE-45A', serial_number: 'SN-B992', description: 'Valve Hydraulique', store: 'BO1', location: '', measure_unit: '', quantity: 15, unit_price: 45000, condition: '', originalData: { 'Part Number': 'VALVE-45A', 'Description': 'Valve Hydraulique' } },
-            // CO1 Items
-            { id: 'mock-c1', part_number: 'PUMP-123', serial_number: 'SN-C01X', description: 'Pompe Hydraulique', store: 'CO1', location: '', measure_unit: '', quantity: 2, unit_price: 150000, condition: '', originalData: { 'Part Number': 'PUMP-123', 'Description': 'Pompe Hydraulique' } },
-            { id: 'mock-c2', part_number: 'CABLE-ELEC-9', serial_number: '', description: 'Bobine Câble Électrique Haute Tension', store: 'CO1', location: '', measure_unit: '', quantity: 500, unit_price: 1200, condition: '', originalData: { 'Part Number': 'CABLE-ELEC-9', 'Description': 'Bobine Câble Électrique' } },
-            // EO1 Items
-            { id: 'mock-e1', part_number: 'SEAT-ECO-01', serial_number: 'SN-E88', description: 'Siège Passager Classe Éco', store: 'EO1', location: '', measure_unit: '', quantity: 45, unit_price: 125000, condition: '', originalData: { 'Part Number': 'SEAT-ECO-01', 'Description': 'Siège Passager Classe Éco' } },
-            { id: 'mock-e2', part_number: 'LIGHT-LED-00', serial_number: '', description: 'Ampoule LED Cabine', store: 'EO1', location: '', measure_unit: '', quantity: 200, unit_price: 3500, condition: '', originalData: { 'Part Number': 'LIGHT-LED-00', 'Description': 'Ampoule LED Cabine' } },
-            // TO1 Items
-            { id: 'mock-t1', part_number: 'TOOL-CALIB-X', serial_number: 'SN-T11', description: 'Outil de Calibration Précision', store: 'TO1', location: '', measure_unit: '', quantity: 1, unit_price: 89000, condition: '', originalData: { 'Part Number': 'TOOL-CALIB-X', 'Description': 'Outil de Calibration' } },
-            { id: 'mock-t2', part_number: 'WRENCH-SET-5', serial_number: '', description: 'Set de Clés Aéronautiques', store: 'TO1', location: '', measure_unit: '', quantity: 5, unit_price: 15000, condition: '', originalData: { 'Part Number': 'WRENCH-SET-5', 'Description': 'Set de Clés' } },
-          ];
-          // On simule le fonctionnement du fichier Excel en ne gardant que les items du magasin actif
-          allItems = mockItems.filter(item => item.store === tab);
-        }
-        
-        if (q) {
-          const lowerQ = q.toLowerCase()
-          allItems = allItems.filter(item => 
-            String(item.part_number).toLowerCase().includes(lowerQ) || 
-            String(item.description).toLowerCase().includes(lowerQ)
-          )
-        }
-        
-        results = allItems.slice((pg - 1) * 20, pg * 20)
-        totalCount = allItems.length
-      }
-
-      setItems(pg === 1 ? results : prev => [...prev, ...results])
-      setTotal(totalCount)
+      setItems(pg === 1 ? mappedItems : prev => [...prev, ...mappedItems])
+      setTotal(res.data.count || 0)
       setPage(pg)
+    } catch (e) {
+      console.error("Failed to load inventory", e)
+      if (pg === 1) setItems([])
     } finally {
       setLoading(false)
     }
   }, [search, filters, activeTab])
 
-  useEffect(() => { load(1) }, [load])
+  // ── Scroll sync: top mirror bar ↔ table ──────────────────────────────────
+  const tableRef  = useRef(null)
+  const mirrorRef = useRef(null)
+  const syncing   = useRef(false)
+
+  const onTableScroll = () => {
+    if (syncing.current) return
+    syncing.current = true
+    if (mirrorRef.current) mirrorRef.current.scrollLeft = tableRef.current.scrollLeft
+    syncing.current = false
+  }
+  const onMirrorScroll = () => {
+    if (syncing.current) return
+    syncing.current = true
+    if (tableRef.current) tableRef.current.scrollLeft = mirrorRef.current.scrollLeft
+    syncing.current = false
+  }
+  const scroll = (dir) => {
+    const el = tableRef.current
+    if (el) el.scrollLeft += dir * 500
+  }
+
+  // Update mirror spacer width when items change
+  const [tableScrollWidth, setTableScrollWidth] = useState(0)
+  useEffect(() => {
+    if (tableRef.current) {
+      setTableScrollWidth(tableRef.current.scrollWidth)
+    }
+  }, [items])
+
+  useEffect(() => { load(1) }, [load, refreshTrigger])
 
   useEffect(() => {
     api.get('/inventory/choices/').then(r => setChoices(r.data)).catch(() => setChoices({ stores: [], conditions: [], units: [] }))
@@ -388,27 +383,25 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
   const openItem = (item) => { setSelected(item); setIsNew(false); setSheetOpen(true) }
   const newItem  = ()     => { setSelected(null);  setIsNew(true);  setSheetOpen(true) }
 
-  const dynamicCols = items.length > 0 && items[0].originalData 
-    ? Object.keys(items[0].originalData) 
-    : ['part_number', 'description', 'store', 'location']
-
   const exportToExcel = async () => {
     if (items.length === 0) return
     try {
       const XLSX = await import('xlsx')
       
       const dataRows = items.map(item => {
-        const isDynamic = item.originalData != null
         const rowData = {}
         
-        dynamicCols.forEach(col => {
-          rowData[col] = isDynamic ? item.originalData[col] : item[col]
-        })
+        rowData['Part Number'] = item.part_number || ''
+        rowData['Description'] = item.description || ''
+        rowData['Store'] = item.store || ''
+        rowData['Location'] = item.location || ''
+        rowData['QTY'] = item.quantity || 0
+        rowData['Price (DZD)'] = item.unit_price || 0
+        rowData['Amount (DZD)'] = item.total_amount || 0
         
         rowData['Comptage 1'] = item.c1 || ''
         rowData['Comptage 2'] = item.c2 || ''
         rowData['Comptage 3'] = item.c3 || ''
-        rowData['Location'] = item.location || ''
         rowData['U.M.'] = item.measure_unit || ''
         rowData['État'] = CONDITION_FR[item.condition] || item.condition || ''
         
@@ -467,10 +460,10 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
               className="w-full pl-10 pr-10 py-3 bg-gray-50/50 border border-gray-200 rounded-[18px] text-[14px] font-medium focus:outline-none focus:ring-4 focus:ring-[#cc0000]/10 focus:border-[#cc0000] transition-all text-gray-900 placeholder-gray-400"
               placeholder={`Rechercher dans le magasin "${activeTab}"…`}
               value={search}
-              onChange={e => { setSearch(e.target.value); load(1, e.target.value, filters) }}
+              onChange={e => setSearch(e.target.value)}
             />
             {search && (
-              <button onClick={() => { setSearch(''); load(1, '', filters) }}
+              <button onClick={() => setSearch('')}
                 className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600">
                 <X size={16} />
               </button>
@@ -491,7 +484,7 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
               value={filters[key]}
               onChange={e => {
                 const nf = { ...filters, [key]: e.target.value }
-                setFilters(nf); load(1, search, nf)
+                setFilters(nf)
               }}
             >
               {opts.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -507,7 +500,7 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
               value={filters.date_from}
               onChange={e => {
                 const nf = { ...filters, date_from: e.target.value }
-                setFilters(nf); load(1, search, nf)
+                setFilters(nf)
               }}
             />
             <span className="text-[10px] text-gray-400 font-bold uppercase tracking-wider pl-1 border-l border-gray-100">À</span>
@@ -517,7 +510,7 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
               value={filters.date_to}
               onChange={e => {
                 const nf = { ...filters, date_to: e.target.value }
-                setFilters(nf); load(1, search, nf)
+                setFilters(nf)
               }}
             />
           </div>
@@ -528,7 +521,40 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
 
       {/* List as Table */}
       <div className="flex-1 overflow-y-auto">
-        <div className="mx-[20px] bg-white border border-gray-100 shadow-[0_8px_40px_rgb(0,0,0,0.04)] rounded-[24px] overflow-hidden">
+        <div className="mx-[20px]">
+
+          {/* ── Top scrollbar strip with red arrows ── */}
+          {items.length > 0 && (
+            <div className="flex items-center gap-2 mb-1 sticky top-0 z-20 bg-white py-1 px-3">
+              {/* Left arrow */}
+              <button
+                onClick={() => scroll(-1)}
+                className="shrink-0 w-7 h-7 rounded-full bg-[#cc0000] hover:bg-[#aa0000] active:scale-90 text-white flex items-center justify-center shadow transition-all"
+              >
+                <ChevronLeft size={16} strokeWidth={2.5} />
+              </button>
+
+              {/* Mirror scrollbar */}
+              <div
+                ref={mirrorRef}
+                onScroll={onMirrorScroll}
+                className="flex-1 overflow-x-auto [&::-webkit-scrollbar]:h-[6px] [&::-webkit-scrollbar-track]:bg-gray-100 [&::-webkit-scrollbar-track]:rounded-full [&::-webkit-scrollbar-thumb]:bg-[#cc0000] [&::-webkit-scrollbar-thumb]:rounded-full"
+              >
+                <div style={{ width: tableScrollWidth, height: 1 }} />
+              </div>
+
+              {/* Right arrow */}
+              <button
+                onClick={() => scroll(1)}
+                className="shrink-0 w-7 h-7 rounded-full bg-[#cc0000] hover:bg-[#aa0000] active:scale-90 text-white flex items-center justify-center shadow transition-all"
+              >
+                <ChevronRight size={16} strokeWidth={2.5} />
+              </button>
+            </div>
+          )}
+
+          {/* ── Table card ── */}
+          <div className="bg-white border border-gray-100 shadow-[0_8px_40px_rgb(0,0,0,0.04)] rounded-[24px] overflow-hidden">
           {items.length === 0 && !loading && (
             <div className="flex flex-col items-center py-12 gap-2 text-ios-gray">
               <Package size={40} className="opacity-30" />
@@ -536,29 +562,40 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
             </div>
           )}
           {items.length > 0 && (
-            <div className="overflow-x-auto">
+            <div
+              ref={tableRef}
+              onScroll={onTableScroll}
+              className="overflow-x-auto [&::-webkit-scrollbar]:hidden"
+            >
               <table className="w-full text-left border-collapse whitespace-nowrap">
                 <thead>
                   <tr className="bg-gray-50/80 border-b border-gray-200 text-center">
                     <th className="px-5 py-4 w-12 text-center text-[11px] font-bold text-gray-400 uppercase tracking-widest bg-gray-50/50">N°</th>
-                    {dynamicCols.map((col, i) => (
-                      <th key={i} className="px-5 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest text-left">{col}</th>
-                    ))}
+                    <th className="px-5 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest text-left">PART NUMBER</th>
+                    <th className="px-5 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest text-left">DESCRIPTION</th>
+                    <th className="px-5 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest text-left">QTY</th>
+                    <th className="px-5 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest text-left">PRICE (DZD)</th>
+                    <th className="px-5 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest text-left">AMOUNT (DZD)</th>
                     <th className="px-6 py-4 text-[11px] font-bold text-blue-500 uppercase tracking-widest border-l border-gray-200 bg-blue-50/30">Comptage 1</th>
                     <th className="px-6 py-4 text-[11px] font-bold text-purple-500 uppercase tracking-widest border-l border-gray-200 bg-purple-50/30">Comptage 2</th>
                     <th className="px-6 py-4 text-[11px] font-bold text-green-500 uppercase tracking-widest border-l border-gray-200 bg-green-50/30">Comptage 3</th>
                     <th className="px-6 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest border-l border-gray-200">Location</th>
                     <th className="px-6 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest bg-gray-50/50">U.M.</th>
+                    <th className="px-6 py-4 text-[11px] font-bold text-orange-500 uppercase tracking-widest border-l border-gray-200 bg-orange-50/20 whitespace-nowrap">Dern. Scan Date</th>
+                    <th className="px-6 py-4 text-[11px] font-bold text-orange-500 uppercase tracking-widest border-l border-gray-200 bg-orange-50/20 whitespace-nowrap">Dern. Scan Heure</th>
+                    <th className="px-6 py-4 text-[11px] font-bold text-blue-600 uppercase tracking-widest border-l border-gray-200 bg-blue-50/20 whitespace-nowrap">Scanné par</th>
+                    <th className="px-6 py-4 text-[11px] font-bold text-purple-600 uppercase tracking-widest border-l border-gray-200 bg-purple-50/20 whitespace-nowrap">Imprimé par</th>
                     <th className="px-6 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest text-right">État</th>
                     <th className="px-6 py-4 text-[11px] font-bold text-gray-400 uppercase tracking-widest text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100/60">
-                  {items.map((item, i) => <ItemRow key={item.id} item={item} index={(page - 1) * 20 + i + 1} dynamicCols={dynamicCols} onSelect={openItem} />)}
+                  {items.map((item, i) => <ItemRow key={item.id} item={item} index={(page - 1) * 20 + i + 1} onSelect={openItem} />)}
                 </tbody>
               </table>
             </div>
           )}
+          </div>
         </div>
 
         {items.length < total && (
@@ -614,9 +651,9 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
               html, body, #root, .h-screen, main, .overflow-hidden, .overflow-y-auto, .fixed, .inset-0 {
                 height: auto !important; min-height: 100vh !important; overflow: visible !important; position: static !important; transform: none !important; padding: 0 !important; margin: 0 !important; background: white !important;
               }
-              .print-wrapper { position: static !important; background: white !important; display: block !important; }
-              .print-inner { position: static !important; width: 100% !important; max-width: none !important; height: auto !important; min-height: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; border: none !important; }
-              @page { size: auto; margin: 5mm; }
+              .print-wrapper { position: static !important; background: white !important; display: flex !important; align-items: center !important; justify-content: center !important; }
+              .print-inner { position: static !important; width: 102mm !important; max-width: 102mm !important; height: 65mm !important; min-height: 0 !important; box-shadow: none !important; padding: 0 !important; margin: 0 !important; overflow: visible !important; border: none !important; background: white !important; }
+              @page { size: 102mm 65mm; margin: 0; }
             }
           `}</style>
           
@@ -627,7 +664,7 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
                   <Printer className="text-gray-800" size={24} />
                   <div>
                     <h2 className="text-lg font-bold text-gray-900">Impression du Ticket</h2>
-                    <p className="text-xs text-gray-500">Format : Étiquette Magasin (100x50mm)</p>
+                    <p className="text-xs text-gray-500">Format : Étiquette Magasin (102x65mm)</p>
                   </div>
                 </div>
                 <div className="flex gap-2">
@@ -641,49 +678,98 @@ export function InventoryPage({ scannedCode, onScanConsumed, activeTab = 'BOI', 
               </div>
               
               <div className="flex-1 overflow-y-auto bg-gray-50 p-8 flex justify-center print-inner">
-                {/* The Ticket Layout */}
-                <div id="print-section" className="bg-white w-[102mm] h-[50mm] border-[2px] border-black p-[6px] flex flex-col justify-between font-sans text-black relative print-inner" style={{ boxSizing: 'border-box', fontFamily: 'Arial, sans-serif' }}>
-                  
-                  <div className="flex justify-between items-start">
-                    {/* Left: Barcodes */}
-                    <div className="flex flex-col gap-1.5 pt-0.5 pl-0.5">
-                      <div className="flex flex-col items-center">
-                        <img src={`https://bwipjs-api.metafloor.com/?bcid=code128&text=${encodeURIComponent(ticketToPrint.part_number || 'N/A')}&scale=2&height=7`} alt="Part Number" className="h-6 object-fill" style={{ filter: 'contrast(1.5)' }} />
-                        <span className="text-[9px] font-bold mt-[1px] tracking-wide">{ticketToPrint.part_number || 'N/A'}</span>
+                {/* ── TICKET LAYOUT — exact PDF structure ── */}
+                <div
+                  id="print-section"
+                  className="print-inner"
+                  style={{
+                    background: 'white',
+                    width: '102mm', height: '65mm',
+                    border: '2px solid #000',
+                    boxSizing: 'border-box',
+                    fontFamily: 'Arial, Helvetica, sans-serif',
+                    color: '#000',
+                    fontWeight: 900,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    padding: '2mm 3mm 0 3mm',
+                    gap: '0mm',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {/* ── TOP ROW: barcodes left | logo right ── */}
+                  <div style={{ flex: 1, minHeight: 0, display: 'flex', gap: '2mm' }}>
+
+                    {/* LEFT: Two stacked barcodes — 60% width, no labels */}
+                    <div style={{ flex: '0 0 60%', display: 'flex', flexDirection: 'column', gap: '1.5mm', justifyContent: 'center', paddingLeft: '35px' }}>
+                      {/* Barcode 1 + value */}
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                        <BarcodeBar value={ticketToPrint.part_number || 'N/A'} height={26} />
+                        <span style={{ fontSize: '8.5pt', fontWeight: 800, letterSpacing: '0.5px', marginTop: '1px', textAlign: 'center', fontFamily: 'Poppins, sans-serif' }}>
+                          {ticketToPrint.part_number || 'N/A'}
+                        </span>
                       </div>
-                      <div className="flex flex-col items-center">
-                        <img src={`https://bwipjs-api.metafloor.com/?bcid=code128&text=${encodeURIComponent(ticketToPrint.serial_number || ticketToPrint.batch_number || 'N/A')}&scale=2&height=7`} alt="Serial/Batch" className="h-6 object-fill" style={{ filter: 'contrast(1.5)' }} />
-                        <span className="text-[9px] font-bold mt-[1px] tracking-wide">{ticketToPrint.serial_number || ticketToPrint.batch_number || 'N/A'}</span>
+                      {/* Barcode 2 + value */}
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
+                        <BarcodeBar value={ticketToPrint.serial_number || ticketToPrint.batch_number || 'N/A'} height={26} />
+                        <span style={{ fontSize: '8.5pt', fontWeight: 800, letterSpacing: '0.5px', marginTop: '1px', textAlign: 'center', fontFamily: 'Poppins, sans-serif' }}>
+                          {ticketToPrint.serial_number || ticketToPrint.batch_number || 'N/A'}
+                        </span>
                       </div>
                     </div>
-                    
-                    {/* Right: Logos & Info */}
-                    <div className="flex flex-col items-end text-right pr-0.5">
-                      <img src="/air.png" alt="Air Algerie" className="h-5 object-contain mb-0.5" style={{ filter: 'brightness(0)' }} />
-                      <p className="text-[6.5px] font-bold uppercase leading-tight w-24 text-center">Division Maintenance & Réparation des Aéronefs (DMRA)</p>
-                      
-                      <div className="mt-2.5 flex flex-col items-center w-full">
-                        <span className="text-[8px] font-bold">Cabinet Azouaou</span>
-                        {Number(ticketToPrint.unit_price) <= 60000 ? (
-                          <div className="bg-[#333] text-white px-5 py-[1px] rounded-[4px] font-bold text-[12px] mt-0.5">
-                            F.V
-                          </div>
-                        ) : (
-                          <div className="h-5"></div>
-                        )}
-                      </div>
+
+                    {/* RIGHT: logo only */}
+                    <div style={{ flex: '0 0 40%', display: 'flex', alignItems: 'flex-start', justifyContent: 'flex-end', paddingTop: '1mm', paddingRight: '2mm' }}>
+                      <img src="/air.png" alt="Air Algerie" style={{ height: '12mm', width: 'auto', objectFit: 'contain', filter: 'brightness(0)' }} />
                     </div>
+
                   </div>
 
-                  {/* Bottom: Description Box */}
-                  <div className="border-[1.5px] border-black rounded-[6px] px-2 py-1 flex flex-col justify-between mt-1 h-[14mm]">
-                    <p className="font-bold text-[11px] truncate w-full leading-none">{ticketToPrint.description}</p>
-                    <div className="flex justify-between items-center text-[10px] font-bold mb-[1px]">
-                      <span>Soc AH</span>
-                      <span>Mag : {ticketToPrint.store}</span>
-                      <span>Pos : {ticketToPrint.location || 'N/A'}</span>
+                  {/* ── BOTTOM: Description box — full width, rounded thick border ── */}
+                  <div style={{
+                    border: '2px solid #000',
+                    borderRadius: '5mm',
+                    padding: '1.5mm 3mm',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    justifyContent: 'space-between',
+                    minHeight: '13mm',
+                    marginLeft: '20px',
+                  }}>
+                    <div style={{ fontWeight: 900, fontSize: '12pt', lineHeight: 1.2, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }}>
+                      {ticketToPrint.description || 'Description'}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, fontSize: '11pt' }}>
+                      <span>{
+                        ticketToPrint.owner ||
+                        ticketToPrint.Owner ||
+                        ticketToPrint.OWNER ||
+                        (ticketToPrint.originalData && (
+                          ticketToPrint.originalData.Owner ||
+                          ticketToPrint.originalData.owner ||
+                          ticketToPrint.originalData.OWNER
+                        )) ||
+                        ticketToPrint.station ||
+                        ticketToPrint.store ||
+                        '—'
+                      }</span>
+                      <span>Mag : {ticketToPrint.store || '—'}</span>
+                      <span>Pos : {
+                        ticketToPrint.location ||
+                        ticketToPrint.LOCATION ||
+                        ticketToPrint.Location ||
+                        ticketToPrint.location_desc ||
+                        (ticketToPrint.originalData && (
+                          ticketToPrint.originalData.location ||
+                          ticketToPrint.originalData.LOCATION ||
+                          ticketToPrint.originalData.Location ||
+                          ticketToPrint.originalData.location_desc
+                        )) || '—'
+                      }</span>
                     </div>
                   </div>
+                  {/* 35px bottom spacer — reliable in print */}
+                  <div style={{ height: '35px', flexShrink: 0 }} />
 
                 </div>
               </div>

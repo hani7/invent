@@ -1,14 +1,15 @@
 from decimal import Decimal
-from django.db.models import Sum, Count, F, ExpressionWrapper, DecimalField
+from django.db.models import Sum, Count, F, ExpressionWrapper, DecimalField, Q
 from django.utils import timezone
 from rest_framework import viewsets, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, IsAdminUser
 from rest_framework.views import APIView
 from rest_framework.parsers import MultiPartParser
 from channels.layers import get_channel_layer
 from asgiref.sync import async_to_sync
+import logging
 import os
 from django.conf import settings
 from django.core.files.storage import FileSystemStorage
@@ -18,23 +19,30 @@ from .models import StockItem, STORE, CONDITION, MEASURE_UNITS, UserActionLog
 from .serializers import StockItemSerializer, UserSerializer
 from .filters import StockItemFilter
 
+logger = logging.getLogger(__name__)
+
 
 def broadcast_inventory_update(item, event_type='update'):
-    """Push a live WebSocket event to all connected clients."""
-    channel_layer = get_channel_layer()
-    async_to_sync(channel_layer.group_send)(
-        'inventory_all',
-        {
-            'type': 'inventory_event',
-            'event': event_type,
-            'item_id': item.id,
-            'part_number': item.part_number,
-            'store': item.store,
-            'location': item.location,
-            'quantity': str(item.quantity),
-            'condition': item.condition,
-        }
-    )
+    """Push a live WebSocket event to all connected clients (fails silently)."""
+    try:
+        channel_layer = get_channel_layer()
+        if channel_layer is None:
+            return
+        async_to_sync(channel_layer.group_send)(
+            'inventory_all',
+            {
+                'type': 'inventory_event',
+                'event': event_type,
+                'item_id': item.id,
+                'part_number': item.part_number,
+                'store': item.store,
+                'location': item.location,
+                'quantity': str(item.quantity),
+                'condition': item.condition,
+            }
+        )
+    except Exception as exc:
+        logger.warning('WebSocket broadcast failed: %s', exc)
 
 
 class StockItemViewSet(viewsets.ModelViewSet):
@@ -60,11 +68,136 @@ class StockItemViewSet(viewsets.ModelViewSet):
         broadcast_inventory_update(instance, event_type='delete')
         instance.delete()
 
+    @action(detail=True, methods=['post'], url_path='count')
+    def record_count(self, request, pk=None):
+        """Increment scan_count for an item (max 3). Returns new count level."""
+        item = self.get_object()
+        if item.scan_count < 3:
+            item.scan_count += 1
+            item.last_counted_by = request.user
+            item.last_counted_at = timezone.now()
+            item.save(update_fields=['scan_count', 'last_counted_by', 'last_counted_at'])
+        return Response({
+            'id': item.id,
+            'scan_count': item.scan_count,
+            'label': f'Comptage {item.scan_count}',
+            'counted_by': request.user.username,
+        })
+
+    @action(detail=False, methods=['post'], url_path='count_by_pn')
+    def count_by_pn(self, request):
+        """Find item by part_number and increment its scan_count. For mobile scanning."""
+        pn = request.data.get('part_number', '').strip()
+        qty = request.data.get('quantity')
+        position = request.data.get('position', '')
+        condition = request.data.get('condition', '')
+
+        if not pn:
+            return Response({'error': 'part_number is required'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Find matching item (case-insensitive)
+        item = StockItem.objects.filter(part_number__iexact=pn).first()
+        if not item:
+            # Also try serial/batch number
+            item = StockItem.objects.filter(
+                Q(serial_number__iexact=pn) | Q(batch_number__iexact=pn)
+            ).first()
+
+        if not item:
+            # Create it on the fly so we can track its scan count
+            item = StockItem.objects.create(
+                part_number=pn,
+                serial_number=request.data.get('serial_number', '').strip(),
+                description=request.data.get('designation', ''),
+                store=request.data.get('store', ''),
+                scan_count=0
+            )
+
+        is_edit = str(request.data.get('is_edit', 'false')).lower() == 'true'
+
+        if is_edit:
+            # Update existing scan count without incrementing
+            qty = request.data.get('quantity')
+            if qty is not None and str(qty).strip() != '':
+                try:
+                    qty_int = int(qty)
+                    # Update whichever was the latest count
+                    if item.scan_count == 1:
+                        item.c1_quantity = qty_int
+                    elif item.scan_count == 2:
+                        item.c2_quantity = qty_int
+                    elif item.scan_count == 3:
+                        item.c3_quantity = qty_int
+                    elif item.scan_count == 0:
+                        item.scan_count = 1
+                        item.c1_quantity = qty_int
+                except ValueError:
+                    pass
+
+            item.last_counted_by = request.user
+            item.last_counted_at = timezone.now()
+            if position:
+                item.location = position
+            if condition and condition in [c[0] for c in item.CONDITION_CHOICES if hasattr(item, 'CONDITION_CHOICES')]:
+                item.condition = condition
+            
+            sn = request.data.get('serial_number', '').strip()
+            if sn:
+                item.serial_number = sn
+                
+            item.save()
+            broadcast_inventory_update(item, event_type='update')
+            
+        elif item.scan_count < 3:
+            item.scan_count += 1
+            item.last_counted_by = request.user
+            item.last_counted_at = timezone.now()
+            # Optionally update location/condition/sn from mobile input
+            if position:
+                item.location = position
+            if condition and condition in [c[0] for c in item.CONDITION_CHOICES if hasattr(item, 'CONDITION_CHOICES')]:
+                item.condition = condition
+            
+            sn = request.data.get('serial_number', '').strip()
+            if sn:
+                item.serial_number = sn
+
+            # Save the scanned quantity based on the comptage
+            qty = request.data.get('quantity')
+            if qty is not None and str(qty).strip() != '':
+                try:
+                    qty_int = int(qty)
+                    if item.scan_count == 1:
+                        item.c1_quantity = qty_int
+                    elif item.scan_count == 2:
+                        item.c2_quantity = qty_int
+                    elif item.scan_count == 3:
+                        item.c3_quantity = qty_int
+                except ValueError:
+                    pass
+                
+            item.save()
+            broadcast_inventory_update(item, event_type='update')
+
+        return Response({
+            'id': item.id,
+            'part_number': item.part_number,
+            'description': item.description,
+            'scan_count': item.scan_count,
+            'c1_quantity': item.c1_quantity,
+            'c2_quantity': item.c2_quantity,
+            'c3_quantity': item.c3_quantity,
+            'label': f'Comptage {item.scan_count}',
+            'counted_by': request.user.username,
+            'store': item.store,
+            'location': item.location,
+        })
+
     @action(detail=False, methods=['get'], url_path='dashboard')
     def dashboard(self, request):
         qs = StockItem.objects.all()
 
-        # Annotate computed total per row
+        # Single annotation for row totals
         qs_valued = qs.annotate(
             row_total=ExpressionWrapper(
                 F('quantity') * F('unit_price'),
@@ -72,51 +205,43 @@ class StockItemViewSet(viewsets.ModelViewSet):
             )
         )
 
-        total_value = qs_valued.aggregate(tv=Sum('row_total'))['tv'] or Decimal('0')
-        total_items = qs.count()
-
-        # Per-store breakdown
-        store_qs = (
-            qs_valued
-            .values('store')
+        # Per-store breakdown — derive total_items & total_value in one pass (no extra queries)
+        store_labels = dict(STORE.choices)
+        store_breakdown = {}
+        total_items = 0
+        total_value = Decimal('0')
+        for r in (
+            qs_valued.values('store')
             .annotate(count=Count('id'), value=Sum('row_total'))
             .order_by('store')
-        )
-        store_breakdown = {
-            r['store']: {
+        ):
+            val = r['value'] or Decimal('0')
+            total_items += r['count']
+            total_value += val
+            store_breakdown[r['store']] = {
                 'count': r['count'],
-                'value': str(r['value'] or 0),
-                'label': dict(STORE.choices).get(r['store'], r['store'])
+                'value': str(val),
+                'label': store_labels.get(r['store'], r['store']),
             }
-            for r in store_qs
-        }
 
         # Per-unit breakdown
-        unit_qs = (
-            qs.values('measure_unit')
-            .annotate(count=Count('id'))
-            .order_by('-count')
-        )
+        unit_labels = dict(MEASURE_UNITS.choices)
         unit_breakdown = {
             r['measure_unit']: {
                 'count': r['count'],
-                'label': dict(MEASURE_UNITS.choices).get(r['measure_unit'], r['measure_unit'])
+                'label': unit_labels.get(r['measure_unit'], r['measure_unit']),
             }
-            for r in unit_qs
+            for r in qs.values('measure_unit').annotate(count=Count('id')).order_by('-count')
         }
 
         # Condition breakdown
-        cond_qs = (
-            qs.values('condition')
-            .annotate(count=Count('id'))
-            .order_by('condition')
-        )
+        cond_labels = dict(CONDITION.choices)
         condition_breakdown = {
             r['condition']: {
                 'count': r['count'],
-                'label': dict(CONDITION.choices).get(r['condition'], r['condition'])
+                'label': cond_labels.get(r['condition'], r['condition']),
             }
-            for r in cond_qs
+            for r in qs.values('condition').annotate(count=Count('id')).order_by('condition')
         }
 
         low_stock_count = qs.filter(quantity__lte=1).count()
@@ -139,88 +264,180 @@ class StockItemViewSet(viewsets.ModelViewSet):
             'units':      [{'value': v, 'label': l} for v, l in MEASURE_UNITS.choices],
         })
 
-class SituationExcelView(APIView):
+# ─── DRY base class for single-file Excel upload/download/delete ──────────────
+class BaseExcelFileView(APIView):
+    """
+    Generic handler for a single managed Excel file.
+    Subclasses only need to declare `filename`.
+    """
     permission_classes = [IsAuthenticated]
     parser_classes = [MultiPartParser]
-    
+    filename = ''  # override in subclass
+
+    def _path(self):
+        return os.path.join(settings.MEDIA_ROOT, self.filename)
+
+    def _url(self):
+        return settings.MEDIA_URL + self.filename
+
     def get(self, request):
-        path = os.path.join(settings.MEDIA_ROOT, 'situation_magasins.xlsx')
-        if os.path.exists(path):
-            return Response({'url': request.build_absolute_uri(settings.MEDIA_URL + 'situation_magasins.xlsx')})
-        return Response({'url': None})
-        
+        return Response({'url': self._url() if os.path.exists(self._path()) else None})
+
     def post(self, request):
         if 'file' not in request.FILES:
             return Response({'error': 'No file uploaded'}, status=status.HTTP_400_BAD_REQUEST)
+        path = self._path()
+        if os.path.exists(path):
+            os.remove(path)
+        FileSystemStorage().save(self.filename, request.FILES['file'])
+        return Response({'url': self._url()})
+
+    def delete(self, request):
+        path = self._path()
+        if os.path.exists(path):
+            os.remove(path)
+        return Response({'status': 'deleted'})
+
+
+import openpyxl
+from django.db import transaction
+
+class SituationExcelView(BaseExcelFileView):
+    filename = 'situation_magasins.xlsx'
+
+    def post(self, request):
+        res = super().post(request)
+        if res.status_code != 200:
+            return res
+        
+        path = self._path()
+        try:
+            wb = openpyxl.load_workbook(path, data_only=True)
+            items_to_create = []
             
-        file = request.FILES['file']
-        fs = FileSystemStorage()
-        path = os.path.join(settings.MEDIA_ROOT, 'situation_magasins.xlsx')
-        if os.path.exists(path):
-            os.remove(path)
-        fs.save('situation_magasins.xlsx', file)
-        
-        return Response({'url': request.build_absolute_uri(settings.MEDIA_URL + 'situation_magasins.xlsx')})
-    
-    def delete(self, request):
-        path = os.path.join(settings.MEDIA_ROOT, 'situation_magasins.xlsx')
-        if os.path.exists(path):
-            os.remove(path)
-        return Response({'status': 'deleted'})
+            with transaction.atomic():
+                StockItem.objects.all().delete() # Clear old data
+                
+                for sheet_name in wb.sheetnames:
+                    sheet = wb[sheet_name]
+                    # Get headers for THIS sheet specifically, just in case they differ slightly
+                    headers = [str(cell.value).strip() if cell.value else '' for cell in sheet[1]]
+                    
+                    # Map column names to indices
+                    def get_idx(possible_names):
+                        for name in possible_names:
+                            for i, h in enumerate(headers):
+                                if h.upper() == name.upper():
+                                    return i
+                        return -1
+                        
+                    idx_pn = get_idx(['PART NUMBER', 'REFERENCE', 'PN'])
+                    idx_sn = get_idx(['SERIAL-/BATCH NUMBER', 'SERIAL/BATCH NUMBER', 'SERIAL NUMBER', 'SN', 'BATCH NUMBER'])
+                    idx_desc = get_idx(['DESCRIPTION', 'DESIGNATION', 'DESCR'])
+                    idx_store = get_idx(['STORE', 'MAGASIN', 'MAG'])
+                    idx_loc = get_idx(['LOCATION', 'POS'])
+                    idx_qty = get_idx(['QTY', 'QTE', 'QUANTITY'])
+                    idx_price = get_idx(['PRICE (DZD)', 'PRICE', 'UNIT_PRICE'])
+                    idx_unit = get_idx(['MEASURE UNIT', 'UNIT', 'UM'])
+                    idx_cond = get_idx(['CONDITION', 'ETAT'])
+                    idx_rep = get_idx(['REPAIRABLE', 'REP'])
+
+                    for row in sheet.iter_rows(min_row=2, values_only=True):
+                        if not row or not any(row): continue
+                        
+                        pn = str(row[idx_pn]).strip() if idx_pn >= 0 and row[idx_pn] is not None else ''
+                        if not pn: continue
+                        
+                        sn = str(row[idx_sn]).strip() if idx_sn >= 0 and row[idx_sn] is not None else ''
+                        desc = str(row[idx_desc]).strip() if idx_desc >= 0 and row[idx_desc] is not None else ''
+                        store = str(row[idx_store]).strip() if idx_store >= 0 and row[idx_store] is not None else ''
+                        if not store:
+                            store = sheet_name
+                        loc = str(row[idx_loc]).strip() if idx_loc >= 0 and row[idx_loc] is not None else ''
+                        unit = str(row[idx_unit]).strip() if idx_unit >= 0 and row[idx_unit] is not None else 'EA'
+                        cond = str(row[idx_cond]).strip() if idx_cond >= 0 and row[idx_cond] is not None else 'NEW'
+                        rep = bool(row[idx_rep]) if idx_rep >= 0 else False
+                        
+                        try: qty = float(row[idx_qty])
+                        except: qty = 0
+                        
+                        try: price = float(row[idx_price])
+                        except: price = 0
+                        
+                        items_to_create.append(StockItem(
+                            part_number=pn,
+                            serial_number=sn,
+                            description=desc,
+                            store=store,
+                            location=loc,
+                            measure_unit=unit[:10],
+                            condition=cond[:20],
+                            repairable=rep,
+                            quantity=qty,
+                            unit_price=price,
+                            scan_count=0
+                        ))
+                    
+                # Bulk create for extreme speed
+                StockItem.objects.bulk_create(items_to_create, batch_size=1000)
+                
+        except Exception as e:
+            print("Error parsing Excel:", e)
+            
+        return res
 
 
-class AmortissableExcelView(APIView):
-    permission_classes = [IsAuthenticated]
-    parser_classes = [MultiPartParser]
+class AmortissableExcelView(BaseExcelFileView):
+    filename = 'amortissable.xlsx'
 
-    def get(self, request):
-        path = os.path.join(settings.MEDIA_ROOT, 'amortissable.xlsx')
-        if os.path.exists(path):
-            return Response({'url': request.build_absolute_uri(settings.MEDIA_URL + 'amortissable.xlsx')})
-        return Response({'url': None})
-
-    def post(self, request):
-        if 'file' not in request.FILES:
-            return Response({'error': 'No file uploaded'}, status=status.HTTP_400_BAD_REQUEST)
-        file = request.FILES['file']
-        fs = FileSystemStorage()
-        path = os.path.join(settings.MEDIA_ROOT, 'amortissable.xlsx')
-        if os.path.exists(path):
-            os.remove(path)
-        fs.save('amortissable.xlsx', file)
-        return Response({'url': request.build_absolute_uri(settings.MEDIA_URL + 'amortissable.xlsx')})
-
-    def delete(self, request):
-        path = os.path.join(settings.MEDIA_ROOT, 'amortissable.xlsx')
-        if os.path.exists(path):
-            os.remove(path)
-        return Response({'status': 'deleted'})
-
+# ─── User management ──────────────────────────────────────────────────────────
 class UserViewSet(viewsets.ModelViewSet):
     queryset = User.objects.all().order_by('-date_joined')
     serializer_class = UserSerializer
-    permission_classes = [IsAuthenticated]
     search_fields = ['username', 'email']
+
+    def get_permissions(self):
+        """
+        Safe read actions → any authenticated user.
+        Write actions (create/update/destroy) → admin only.
+        """
+        if self.action in ('list', 'retrieve', 'me', 'log_action'):
+            return [IsAuthenticated()]
+        return [IsAuthenticated(), IsAdminUser()]
 
     @action(detail=False, methods=['get'], url_path='me')
     def me(self, request):
         today = timezone.now().date()
-        scans_day = UserActionLog.objects.filter(user=request.user, action='SCAN', timestamp__date=today).count()
-        prints_day = UserActionLog.objects.filter(user=request.user, action='PRINT', timestamp__date=today).count()
-        scans_total = UserActionLog.objects.filter(user=request.user, action='SCAN').count()
-        prints_total = UserActionLog.objects.filter(user=request.user, action='PRINT').count()
-        
+
+        # Single aggregated query — replaces 4 separate count() calls
+        logs = UserActionLog.objects.filter(
+            user=request.user, action__in=['SCAN', 'PRINT']
+        ).aggregate(
+            scans_total=Count('id', filter=Q(action='SCAN')),
+            prints_total=Count('id', filter=Q(action='PRINT')),
+            scans_day=Count('id', filter=Q(action='SCAN',  timestamp__date=today)),
+            prints_day=Count('id', filter=Q(action='PRINT', timestamp__date=today)),
+        )
+
         return Response({
-            'scansDay': scans_day,
-            'printsDay': prints_day,
-            'scansTotal': scans_total,
-            'printsTotal': prints_total,
+            'id':          request.user.id,
+            'username':    request.user.username,
+            'first_name':  request.user.first_name,
+            'last_name':   request.user.last_name,
+            'scansDay':    logs['scans_day'],
+            'printsDay':   logs['prints_day'],
+            'scansTotal':  logs['scans_total'],
+            'printsTotal': logs['prints_total'],
         })
-        
+
     @action(detail=False, methods=['post'], url_path='log_action')
     def log_action(self, request):
         action = request.data.get('action')
         if action not in ['SCAN', 'PRINT']:
             return Response({'error': 'Invalid action'}, status=status.HTTP_400_BAD_REQUEST)
-        UserActionLog.objects.create(user=request.user, action=action, details=request.data.get('details', {}))
+        UserActionLog.objects.create(
+            user=request.user,
+            action=action,
+            details=request.data.get('details', {}),
+        )
         return Response({'status': 'logged'})

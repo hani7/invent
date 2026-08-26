@@ -77,6 +77,18 @@ class StockItem(models.Model):
     condition     = models.CharField(max_length=20, choices=CONDITION.choices, default=CONDITION.NEW)
     repairable    = models.BooleanField(default=False)
 
+    # ── Physical Count (Comptage) ──────────────────────────────────────────
+    scan_count    = models.PositiveSmallIntegerField(default=0)  # 0=not counted, 1=C1, 2=C2, 3=C3
+    c1_quantity   = models.IntegerField(null=True, blank=True)
+    c2_quantity   = models.IntegerField(null=True, blank=True)
+    c3_quantity   = models.IntegerField(null=True, blank=True)
+    last_counted_by = models.ForeignKey(
+        User, null=True, blank=True,
+        on_delete=models.SET_NULL,
+        related_name='counted_items'
+    )
+    last_counted_at = models.DateTimeField(null=True, blank=True)
+
     # ── Metadata ──────────────────────────────────────────────────────────────
     created_at    = models.DateTimeField(auto_now_add=True)
     updated_at    = models.DateTimeField(auto_now=True)

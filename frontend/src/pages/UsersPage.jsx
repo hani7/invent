@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Users, Search, Plus, ShieldAlert, Smartphone, Key, Edit, RefreshCw } from 'lucide-react';
+import { Users, Search, Plus, ShieldAlert, Smartphone, Key, Edit, RefreshCw, Trash2 } from 'lucide-react';
 import api from '../api/axios';
 
 export function UsersPage() {
@@ -13,7 +13,7 @@ export function UsersPage() {
     username: '',
     password: '',
     email: '',
-    role: 'mobile' // mobile, staff, admin
+    role: 'team'
   });
   const [formLoading, setFormLoading] = useState(false);
   const [formError, setFormError] = useState('');
@@ -43,18 +43,28 @@ export function UsersPage() {
         username: formData.username,
         password: formData.password,
         email: formData.email,
-        is_staff: formData.role === 'staff' || formData.role === 'admin',
+        is_staff: formData.role === 'admin',
         is_superuser: formData.role === 'admin'
       };
       await api.post('/users/', payload);
       setShowModal(false);
-      setFormData({ username: '', password: '', email: '', role: 'mobile' });
+      setFormData({ username: '', password: '', email: '', role: 'team' });
       load(); // refresh list
     } catch (err) {
       console.error(err);
       setFormError(err.response?.data?.username?.[0] || 'Erreur lors de la création');
     } finally {
       setFormLoading(false);
+    }
+  };
+
+  const handleDeleteUser = async (user) => {
+    if (!window.confirm(`Supprimer le compte "${user.username}" ? Cette action est irréversible.`)) return;
+    try {
+      await api.delete(`/users/${user.id}/`);
+      load();
+    } catch (err) {
+      alert(err.response?.data?.detail || 'Erreur lors de la suppression.');
     }
   };
 
@@ -130,8 +140,12 @@ export function UsersPage() {
                     </div>
                   </td>
                   <td className="py-4 px-6">
-                    <span className="text-xs font-bold text-gray-800 uppercase tracking-wider bg-gray-100 px-2.5 py-1 rounded-md">
-                      {user.is_superuser ? 'Administrateur' : (user.is_staff ? 'Staff' : 'Opérateur Mobile')}
+                    <span className={`text-xs font-bold px-2.5 py-1 rounded-md ${
+                      user.is_superuser
+                        ? 'bg-red-50 text-red-600'
+                        : 'bg-blue-50 text-blue-600'
+                    }`}>
+                      {user.is_superuser ? 'Admin' : 'Team'}
                     </span>
                   </td>
                   <td className="py-4 px-6">
@@ -150,12 +164,27 @@ export function UsersPage() {
                     </span>
                   </td>
                   <td className="py-4 px-6">
-                    <div className="flex items-center justify-end gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <button className="p-2 text-gray-400 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors" title="Modifier">
+                    <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => {}}
+                        className="p-2 text-gray-700 hover:text-gray-900 hover:bg-gray-100 rounded-lg transition-colors"
+                        title="Modifier"
+                      >
                         <Edit size={16} />
                       </button>
-                      <button className="p-2 text-gray-400 hover:text-orange-500 hover:bg-orange-50 rounded-lg transition-colors" title="Réinitialiser mot de passe">
+                      <button
+                        onClick={() => {}}
+                        className="p-2 text-gray-700 hover:text-orange-500 hover:bg-orange-50 rounded-lg transition-colors"
+                        title="Réinitialiser mot de passe"
+                      >
                         <Key size={16} />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteUser(user)}
+                        className="p-2 text-red-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Supprimer"
+                      >
+                        <Trash2 size={16} />
                       </button>
                     </div>
                   </td>
@@ -228,9 +257,8 @@ export function UsersPage() {
                   onChange={e => setFormData({...formData, role: e.target.value})}
                   className="w-full bg-gray-50 border-2 border-gray-100 rounded-2xl py-3 px-4 font-bold text-gray-900 focus:outline-none focus:border-gray-900 transition-all appearance-none cursor-pointer"
                 >
-                  <option value="mobile">Opérateur Mobile</option>
-                  <option value="staff">Staff (Consultation Web)</option>
-                  <option value="admin">Administrateur (Accès Total)</option>
+                  <option value="team">Team</option>
+                  <option value="admin">Admin</option>
                 </select>
               </div>
 

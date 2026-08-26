@@ -431,10 +431,21 @@ export function AmortissablePage() {
     if (workerRef.current) workerRef.current.terminate()
     const worker = new Worker('/excel.worker.js')
     worker.onmessage = (e) => {
-      const { type, data, message } = e.data
-      if (type === 'PARSE_DONE') {
-        const cols = data.length > 0 ? Object.keys(data[0]) : []
-        setSheetData(data)
+      const { type, data, parsedDataBySheet, sheetNames, sheetName, message } = e.data
+      if (type === 'FIRST_SHEET_DONE') {
+        // Fast path: first sheet is ready, show it immediately
+        const rows = data || []
+        const cols = rows.length > 0 ? Object.keys(rows[0]) : []
+        setSheetData(rows)
+        setColumns(cols)
+        setLoading(false)
+        setStatusMsg('')
+      } else if (type === 'PARSE_DONE') {
+        // All sheets done — take the first available sheet
+        const firstSheet = sheetNames && sheetNames[0]
+        const rows = (firstSheet && parsedDataBySheet && parsedDataBySheet[firstSheet]) || []
+        const cols = rows.length > 0 ? Object.keys(rows[0]) : []
+        setSheetData(rows)
         setColumns(cols)
         setLoading(false)
         setStatusMsg('')

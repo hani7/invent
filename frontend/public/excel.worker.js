@@ -16,22 +16,58 @@ self.onmessage = function (e) {
       let totalDuplicates = 0;
       const parsedDataBySheet = {};
 
+      // Helper: find the actual column key matching any of the candidate names
+      const findColKey = (row, candidates) => {
+        if (!row) return null;
+        const keys = Object.keys(row);
+        for (const c of candidates) {
+          const match = keys.find(k => k.trim().toUpperCase() === c.toUpperCase());
+          if (match) return match;
+        }
+        return null;
+      };
+
       // Helper function to process a sheet
       const processSheet = (name) => {
         const rawData = XLSX.utils.sheet_to_json(wb.Sheets[name], { defval: '' });
+
+        // Pass 1: remove fully-identical rows
         const seen = new Set();
-        const deduplicated = [];
+        const afterFullDedup = [];
         let duplicatesInSheet = 0;
-        
         for (let i = 0; i < rawData.length; i++) {
           const rowStr = JSON.stringify(rawData[i]);
           if (!seen.has(rowStr)) {
             seen.add(rowStr);
-            deduplicated.push(rawData[i]);
+            afterFullDedup.push(rawData[i]);
           } else {
             duplicatesInSheet++;
           }
         }
+
+        // Pass 2: remove rows with same (part_number + non-blank serial_number)
+        // Detect the actual column keys from the first row
+        const firstRow = afterFullDedup[0] || null;
+        const kPN = findColKey(firstRow, ['PART NUMBER', 'REFERENCE', 'PN', 'P/N']);
+        const kSN = findColKey(firstRow, ['SERIAL NUMBER', 'SN', 'S/N', 'SERIAL-/BATCH NUMBER', 'SERIAL/BATCH NUMBER']);
+
+        const seenPnSn = new Set();
+        const deduplicated = [];
+        for (const row of afterFullDedup) {
+          const pn = kPN ? String(row[kPN] || '').trim().toUpperCase() : '';
+          const sn = kSN ? String(row[kSN] || '').trim().toUpperCase() : '';
+
+          if (pn && sn) {
+            const key = `${pn}|${sn}`;
+            if (seenPnSn.has(key)) {
+              duplicatesInSheet++;
+              continue;
+            }
+            seenPnSn.add(key);
+          }
+          deduplicated.push(row);
+        }
+
         return { deduplicated, duplicatesInSheet };
       };
 

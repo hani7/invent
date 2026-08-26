@@ -4,6 +4,7 @@ import * as XLSX from 'xlsx';
 import { TeamSituationPage } from './TeamSituationPage';
 import { TeamUnitsPage } from './TeamUnitsPage';
 import { TeamMyWorkPage } from './TeamMyWorkPage';
+import localforage from 'localforage';
 
 import api from '../api/axios';
 
@@ -19,9 +20,6 @@ export function TeamApp() {
     scansTotal: 0,
     printsTotal: 0
   });
-  const [globalSheetData, setGlobalSheetData] = useState(null);
-  const [globalColumns, setGlobalColumns] = useState(null);
-
   const loadStats = async () => {
     try {
       const res = await api.get('/users/me/');
@@ -31,36 +29,12 @@ export function TeamApp() {
     }
   };
 
-  const fetchExcel = async () => {
-    try {
-      const res = await api.get('/excel/');
-      if (res.data.url) {
-        const fileRes = await fetch(res.data.url);
-        const arrayBuffer = await fileRes.arrayBuffer();
-        const wb = XLSX.read(arrayBuffer, { type: 'array' });
-        if (wb.SheetNames.length > 0) {
-          const firstSheet = wb.SheetNames[0];
-          const data = XLSX.utils.sheet_to_json(wb.Sheets[firstSheet], { defval: '' });
-          if (data.length > 0) {
-            let origCols = Object.keys(data[0]);
-            if (origCols.length > 4) {
-              origCols = origCols.slice(0, origCols.length - 4);
-            }
-            setGlobalColumns(origCols);
-            setGlobalSheetData(data);
-          }
-        }
-      }
-    } catch (e) {
-      console.error("Failed to load global Excel", e);
-    }
-  };
+
 
   useEffect(() => {
     const user = localStorage.getItem('team_username');
     if (user) setUsername(user);
     loadStats();
-    
     // Close menu when clicking outside
     const handleClickOutside = (event) => {
       if (menuRef.current && !menuRef.current.contains(event.target)) {
@@ -214,17 +188,52 @@ export function TeamApp() {
         )}
 
         {currentView === 'situation' && (
-          <TeamSituationPage sheetData={globalSheetData} columns={globalColumns} />
+          <TeamSituationPage />
         )}
 
         {currentView === 'mywork' && (
-          <TeamMyWorkPage onScanSuccess={() => loadStats()} sheetData={globalSheetData} />
+          <TeamMyWorkPage onScanSuccess={() => loadStats()} />
         )}
 
         {currentView === 'units' && (
           <TeamUnitsPage />
         )}
       </main>
+
+      {/* ── Bottom Tab Bar ── */}
+      <nav className="fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 shadow-lg z-40 flex items-center justify-around px-2 pb-safe" style={{paddingBottom: 'env(safe-area-inset-bottom, 8px)'}}>
+        <button
+          onClick={() => setCurrentView('dashboard')}
+          className={`flex flex-col items-center gap-0.5 py-2 px-5 rounded-xl transition-colors ${currentView === 'dashboard' ? 'text-[#e3000f]' : 'text-gray-400'}`}
+        >
+          <LayoutDashboard size={22} />
+          <span className="text-[10px] font-bold">Accueil</span>
+        </button>
+
+        <button
+          onClick={() => setCurrentView('mywork')}
+          className={`flex flex-col items-center gap-0.5 py-2 px-5 rounded-xl transition-colors ${currentView === 'mywork' ? 'text-[#e3000f]' : 'text-gray-400'}`}
+        >
+          <Briefcase size={22} />
+          <span className="text-[10px] font-bold">My Work</span>
+        </button>
+
+        <button
+          onClick={() => setCurrentView('situation')}
+          className={`flex flex-col items-center gap-0.5 py-2 px-5 rounded-xl transition-colors ${currentView === 'situation' ? 'text-[#e3000f]' : 'text-gray-400'}`}
+        >
+          <FileSpreadsheet size={22} />
+          <span className="text-[10px] font-bold">Situation</span>
+        </button>
+
+        <button
+          onClick={() => setCurrentView('units')}
+          className={`flex flex-col items-center gap-0.5 py-2 px-5 rounded-xl transition-colors ${currentView === 'units' ? 'text-[#e3000f]' : 'text-gray-400'}`}
+        >
+          <Scale size={22} />
+          <span className="text-[10px] font-bold">Unités</span>
+        </button>
+      </nav>
     </div>
   );
 }

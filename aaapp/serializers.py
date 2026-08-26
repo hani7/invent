@@ -9,6 +9,7 @@ class StockItemSerializer(serializers.ModelSerializer):
     condition_display = serializers.CharField(source='get_condition_display', read_only=True)
     unit_display      = serializers.CharField(source='get_measure_unit_display', read_only=True)
     updated_by_name   = serializers.SerializerMethodField()
+    last_counted_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model  = StockItem
@@ -18,13 +19,21 @@ class StockItemSerializer(serializers.ModelSerializer):
             'measure_unit', 'unit_display', 'quantity',
             'unit_price', 'total_amount',
             'condition', 'condition_display', 'repairable',
+            'scan_count', 'c1_quantity', 'c2_quantity', 'c3_quantity',
+            'last_counted_by_name', 'last_counted_at',
             'notes', 'updated_by_name', 'created_at', 'updated_at',
         ]
-        read_only_fields = ['created_at', 'updated_at', 'updated_by_name']
+        read_only_fields = ['created_at', 'updated_at', 'updated_by_name',
+                            'scan_count', 'last_counted_by_name', 'last_counted_at']
 
     def get_updated_by_name(self, obj):
         if obj.updated_by:
             return obj.updated_by.get_full_name() or obj.updated_by.username
+        return None
+
+    def get_last_counted_by_name(self, obj):
+        if obj.last_counted_by:
+            return obj.last_counted_by.get_full_name() or obj.last_counted_by.username
         return None
 
 
@@ -39,12 +48,21 @@ class DashboardSerializer(serializers.Serializer):
 class UserSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ['id', 'username', 'email', 'password', 'is_staff', 'is_superuser', 'is_active', 'last_login', 'date_joined']
+        fields = ['id', 'username', 'first_name', 'last_name', 'email', 'password',
+                  'is_staff', 'is_superuser', 'is_active', 'last_login', 'date_joined']
         extra_kwargs = {'password': {'write_only': True}}
         
     def create(self, validated_data):
         password = validated_data.pop('password', None)
         user = super().create(validated_data)
+        if password:
+            user.set_password(password)
+            user.save()
+        return user
+
+    def update(self, instance, validated_data):
+        password = validated_data.pop('password', None)
+        user = super().update(instance, validated_data)
         if password:
             user.set_password(password)
             user.save()

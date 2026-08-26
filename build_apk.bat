@@ -6,7 +6,7 @@ echo ============================================
 
 set SDK_DIR=C:\Users\PC\AppData\Local\Android\Sdk
 set CMDLINE_TOOLS_DIR=%SDK_DIR%\cmdline-tools\latest
-set JAVA_HOME_PATH=C:\Program Files\Eclipse Adoptium\jdk-17.0.13.11-hotspot
+set JAVA_HOME_PATH=C:\Program Files\Eclipse Adoptium\jdk-25.0.4.101-hotspot
 
 echo.
 echo [1/5] Verification de Java...
@@ -97,6 +97,6 @@ set APK_PATH=%~dp0frontend\android\app\build\outputs\apk\debug\app-debug.apk
 echo Chemin: %APK_PATH%
 
 REM Copier l'APK dans Telechargements
-copy "%APK_PATH%" "C:\Users\pc\Downloads\AirAlgerieInventory.apk"
-echo Copie dans Telechargements: C:\Users\pc\Downloads\AirAlgerieInventory.apk
+copy "%APK_PATH%" "C:\Users\pc\Desktop\AirAlgerieInventory.apk"
+echo Copie sur le Bureau: C:\Users\pc\Desktop\AirAlgerieInventory.apk
 

@@ -1,6 +1,5 @@
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { Capacitor } from '@capacitor/core'
-import { iOSTabBar } from './components/iOSTabBar'
 import { iOSNotificationBanner } from './components/iOSNotificationBanner'
 import { QRScannerModal } from './components/QRScannerModal'
 import { Dashboard } from './pages/Dashboard'
@@ -14,8 +13,8 @@ import { TeamLoginPage } from './pages/TeamLoginPage'
 import { TeamApp } from './pages/TeamApp'
 import { AmortissablePage } from './pages/AmortissablePage'
 import { useWebSocket } from './hooks/useWebSocket'
-import { Bell, LogOut, LayoutDashboard, PackageSearch, FileSpreadsheet, Scale, Building2, Map, Users, TrendingDown } from 'lucide-react'
-import { iOSCard } from './components/iOSCard'
+import api from './api/axios'
+import { LogOut, LayoutDashboard, FileSpreadsheet, Scale, Building2, Map, Users, TrendingDown } from 'lucide-react'
 
 export default function App() {
   const [isAuthenticated, setIsAuthenticated] = useState(false)
@@ -25,17 +24,24 @@ export default function App() {
   const [scannedCode, setScannedCode] = useState(null)
 
   // Store Selection State (passes to Inventory & Excel Viewer)
-  const [selectedStore, setSelectedStore] = useState('BOI')
+  const [selectedStore, setSelectedStore] = useState(
+    () => localStorage.getItem('selectedStore') || 'BO1'
+  )
 
   // Real-time notifications
   const [notification, setNotification] = useState(null)
   const [alertHistory, setAlertHistory] = useState([])
   const [unreadAlerts, setUnreadAlerts] = useState(0)
 
-  // Check auth on load
+  // Check auth on load + fetch real username
+  const [username, setUsername] = useState('')
   useEffect(() => {
     if (localStorage.getItem('access_token')) {
       setIsAuthenticated(true)
+      api.get('/users/me/').then(r => {
+        const u = r.data
+        setUsername(u.first_name ? `${u.first_name} ${u.last_name}`.trim() : u.username)
+      }).catch(() => setUsername('Admin'))
     }
   }, [])
 
@@ -63,9 +69,14 @@ export default function App() {
   const handleLogout = () => {
     localStorage.removeItem('access_token')
     localStorage.removeItem('refresh_token')
+    localStorage.removeItem('selectedStore')
+    localStorage.removeItem('activeTab')
     setIsAuthenticated(false)
+    setUsername('')
   }
 
+  const [refreshTrigger, setRefreshTrigger] = useState(0)
+  
   // WebSocket Integration
   const onWsMessage = useCallback((data) => {
     if (data.type === 'inventory_update') {
@@ -76,6 +87,9 @@ export default function App() {
       }
       setNotification(data)
       setAlertHistory(prev => [alertItem, ...prev].slice(0, 50)) // Keep last 50
+      
+      // Trigger a reload in active views
+      setRefreshTrigger(prev => prev + 1)
       
       // Only increment unread if not on alerts tab
       if (activeTab !== 'alerts') {
@@ -93,20 +107,26 @@ export default function App() {
   // We only connect if authenticated
   const { status: wsStatus } = useWebSocket(isAuthenticated ? wsUrl : null, onWsMessage)
 
-  // Handle Tab Change (Intercept Scan tab)
-  const handleTabChange = (tabId) => {
-    if (tabId === 'scan') {
-      setScanModalOpen(true)
-    } else {
-      setActiveTab(tabId)
-      localStorage.setItem('activeTab', tabId)
-    }
-  }
+  const handleStoreChange = useCallback((store) => {
+    setSelectedStore(store)
+    localStorage.setItem('selectedStore', store)
+  }, [])
 
-  const handleScan = (code) => {
-    setScannedCode(code)
-    setActiveTab('inventory')
-  }
+  // Memoized nav tab config to avoid rebuilding on every render
+  const NAV_TABS = useMemo(() => [
+    { id: 'dashboard',    icon: LayoutDashboard, label: 'TABLEAU DE BORD' },
+    { id: 'inventory',    icon: Building2,        label: 'MAGASINS' },
+    { id: 'sent',         icon: FileSpreadsheet,  label: 'SITUATION MAGASINS' },
+    { id: 'units',        icon: Scale,            label: 'UNITE DE MESURE' },
+    { id: 'items-zones',  icon: Map,              label: 'ITEMS / ZONES' },
+    { id: 'users',        icon: Users,            label: 'UTILISATEURS' },
+    { id: 'amortissable', icon: TrendingDown,     label: 'AMORTISSABLE' },
+  ], [])
+
+  const handleTabChange = useCallback((tabId) => {
+    setActiveTab(tabId)
+    localStorage.setItem('activeTab', tabId)
+  }, [])
 
   const isTeamRoute = window.location.pathname.startsWith('/team') || Capacitor.isNativePlatform()
 
@@ -155,7 +175,7 @@ export default function App() {
           </div>
           <div className="h-6 w-px bg-white/30 hidden md:block"></div>
           <div className="flex items-center gap-3">
-            <span className="text-sm font-medium">Hi, <b>Admin</b></span>
+            <span className="text-sm font-medium">Hi, <b>{username || 'Admin'}</b></span>
             <button 
               onClick={handleLogout} 
               className="p-1.5 hover:bg-white/20 rounded-full transition-colors"
@@ -169,55 +189,20 @@ export default function App() {
 
       {/* Secondary Menu Bar */}
       <nav className="flex items-center justify-center gap-3 px-5 py-3.5 mx-[20px] mt-[10px] rounded-[20px] shrink-0 bg-white shadow-sm z-30 relative font-bold text-[12px] uppercase tracking-wider">
-        <button 
-          onClick={() => { setActiveTab('dashboard'); localStorage.setItem('activeTab', 'dashboard'); }} 
-          className={`px-6 py-2.5 rounded-full transition-all duration-300 flex items-center gap-2 ${activeTab === 'dashboard' ? 'bg-gradient-to-r from-gray-900 to-black text-white shadow-md shadow-gray-900/20 transform scale-105' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'}`}
-        >
-          <LayoutDashboard size={16} />
-          TABLEAU DE BORD
-        </button>
-        <button 
-          onClick={() => { setActiveTab('inventory'); localStorage.setItem('activeTab', 'inventory'); }} 
-          className={`px-6 py-2.5 rounded-full transition-all duration-300 flex items-center gap-2 ${activeTab === 'inventory' ? 'bg-gradient-to-r from-gray-900 to-black text-white shadow-md shadow-gray-900/20 transform scale-105' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'}`}
-        >
-          <Building2 size={16} />
-          MAGASINS
-        </button>
-        <button 
-          onClick={() => { setActiveTab('sent'); localStorage.setItem('activeTab', 'sent'); }} 
-          className={`px-6 py-2.5 rounded-full transition-all duration-300 flex items-center gap-2 ${activeTab === 'sent' ? 'bg-gradient-to-r from-gray-900 to-black text-white shadow-md shadow-gray-900/20 transform scale-105' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'}`}
-        >
-          <FileSpreadsheet size={16} />
-          SITUATION MAGASINS
-        </button>
-        <button 
-          onClick={() => { setActiveTab('units'); localStorage.setItem('activeTab', 'units'); }} 
-          className={`px-6 py-2.5 rounded-full transition-all duration-300 flex items-center gap-2 ${activeTab === 'units' ? 'bg-gradient-to-r from-gray-900 to-black text-white shadow-md shadow-gray-900/20 transform scale-105' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'}`}
-        >
-          <Scale size={16} />
-          UNITE DE MESURE
-        </button>
-        <button 
-          onClick={() => { setActiveTab('items-zones'); localStorage.setItem('activeTab', 'items-zones'); }} 
-          className={`px-6 py-2.5 rounded-full transition-all duration-300 flex items-center gap-2 ${activeTab === 'items-zones' ? 'bg-gradient-to-r from-gray-900 to-black text-white shadow-md shadow-gray-900/20 transform scale-105' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'}`}
-        >
-          <Map size={16} />
-          ITEMS / ZONES
-        </button>
-        <button 
-          onClick={() => { setActiveTab('users'); localStorage.setItem('activeTab', 'users'); }} 
-          className={`px-6 py-2.5 rounded-full transition-all duration-300 flex items-center gap-2 ${activeTab === 'users' ? 'bg-gradient-to-r from-gray-900 to-black text-white shadow-md shadow-gray-900/20 transform scale-105' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'}`}
-        >
-          <Users size={16} />
-          UTILISATEURS
-        </button>
-        <button 
-          onClick={() => { setActiveTab('amortissable'); localStorage.setItem('activeTab', 'amortissable'); }} 
-          className={`px-6 py-2.5 rounded-full transition-all duration-300 flex items-center gap-2 ${activeTab === 'amortissable' ? 'bg-gradient-to-r from-gray-900 to-black text-white shadow-md shadow-gray-900/20 transform scale-105' : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'}`}
-        >
-          <TrendingDown size={16} />
-          AMORTISSABLE
-        </button>
+        {NAV_TABS.map(({ id, icon: Icon, label }) => (
+          <button
+            key={id}
+            onClick={() => handleTabChange(id)}
+            className={`px-6 py-2.5 rounded-full transition-all duration-300 flex items-center gap-2 ${
+              activeTab === id
+                ? 'bg-gradient-to-r from-gray-900 to-black text-white shadow-md shadow-gray-900/20 transform scale-105'
+                : 'text-gray-500 hover:text-gray-900 hover:bg-gray-100'
+            }`}
+          >
+            <Icon size={16} />
+            {label}
+          </button>
+        ))}
       </nav>
 
       {/* Main Content Area (Scrollable) */}
@@ -227,14 +212,15 @@ export default function App() {
           <InventoryPage 
             scannedCode={scannedCode} 
             onScanConsumed={() => setScannedCode(null)} 
+            refreshTrigger={refreshTrigger}
             activeTab={selectedStore}
-            setActiveTab={setSelectedStore}
+            setActiveTab={handleStoreChange}
           />
         )}
         {activeTab === 'sent' && (
           <ExcelViewerPage 
             activeTab={selectedStore} 
-            setActiveTab={setSelectedStore} 
+            setActiveTab={handleStoreChange} 
           />
         )}
         {activeTab === 'units' && <UnitsPage />}

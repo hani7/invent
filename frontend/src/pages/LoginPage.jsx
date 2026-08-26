@@ -14,7 +14,7 @@ export function LoginPage({ onLogin }) {
     setError(null)
 
     try {
-      const res = await axios.post('/api/auth/token/', { username, password })
+      const res = await axios.post('http://192.168.1.71:8000/api/auth/token/', { username, password })
       localStorage.setItem('access_token', res.data.access)
       localStorage.setItem('refresh_token', res.data.refresh)
       onLogin()
